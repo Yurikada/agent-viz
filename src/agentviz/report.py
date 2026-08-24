@@ -33,6 +33,7 @@ th, td {{ border: 1px solid var(--border); padding: 4px 10px; text-align: left; 
 th {{ background: var(--th-bg); }}
 td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
 tr.best {{ background: var(--best-bg); }}
+td.bestcell {{ background: var(--best-bg); font-weight: 600; }}
 .note {{ color: var(--muted); font-size: 0.8rem; }}
 </style>
 </head>
@@ -46,6 +47,10 @@ tr.best {{ background: var(--best-bg); }}
 <h2>3. ケース別×試行別 相対スコア</h2>
 <p class="note">各ケース（seed / fold / 期間）内で最良を100とした相対値。列が薄い試行はそのケース群が弱点。</p>
 {heatmap}
+<h2>3b. ケース別詳細（生スコア）</h2>
+<p class="note">相対ヒートマップはケース内で正規化するため、ケースの絶対的な難易度が消える。
+ここは生スコアで、<strong>難しいケース（最良値が悪い）が上</strong>。行内の最良セルを強調。</p>
+{case_detail}
 {paired_section}
 {gap_section}
 {extra_sections}
@@ -137,6 +142,9 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
     parts_table = _run_table(records, metric, hib)
     parts_prog = _progression(records, metric)
     parts_heat = _case_heatmap(records, hib)
+    parts_case_detail = (case_detail_table(records)
+                         if any(r.cases for r in records)
+                         else "<p class='note'>ケース情報なし</p>")
     parts_paired = _paired_section(records, hib)
     parts_gap = _gap_section(records, metric)
 
@@ -188,6 +196,7 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
         table=parts_table,
         progression=parts_prog,
         heatmap=parts_heat,
+        case_detail=parts_case_detail,
         paired_section=parts_paired,
         gap_section=parts_gap,
         extra_sections="".join(extras),
@@ -570,6 +579,85 @@ def metric_bar_figure(records: list[TrialRecord], metric: str,
         title=dict(text=title or metric, font=dict(size=12)),
     )
     return fig
+
+
+def case_scores(records: list[TrialRecord]) -> list[dict]:
+    """ケース×試行の生スコア行列を「難しいケース順」で返す。
+
+    相対ヒートマップ（ケース内 best=100 正規化）ではケースの絶対的な難易度が
+    消える。視覚ハンドオフ実験（House Prices）で、絶対水準が突出した3 foldが
+    正規化後は他と区別がつかず、人間ともエージェントとも共有できなかった。
+    hoverのcustomdataでは能動的に触らないと見えないため、注意の配分を変える
+    には**並び順として目に入る形**が要る。ここでの難しさ = そのケースでの
+    最良値の悪さ（どの試行をもってしても届かない水準）。
+
+    返り値: [{case_id, best, worst, spread, scores: {trial_name: score|None}}, ...]
+    難しいケースが先頭。scores は全試行のキーを持ち、欠測は None。
+    """
+    if not records:
+        raise ValueError("no trial records")
+    hib = records[0].higher_is_better
+    names = [r.trial_name for r in records]
+    raw: dict = {}
+    for r in records:
+        for c in r.cases:
+            raw.setdefault(c.case_id, {})[r.trial_name] = float(c.score)
+    rows = []
+    for cid in sorted(raw):
+        vals = list(raw[cid].values())
+        best = max(vals) if hib else min(vals)
+        worst = min(vals) if hib else max(vals)
+        rows.append({
+            "case_id": cid,
+            "best": best,
+            "worst": worst,
+            "spread": abs(worst - best),
+            "scores": {n: raw[cid].get(n) for n in names},
+        })
+    # hib=False: 最良値が大きいケースほど難しい（降順） / hib=True はその逆
+    rows.sort(key=lambda r: r["best"], reverse=not hib)
+    return rows
+
+
+def case_detail_table(records: list[TrialRecord], max_rows: int = 40) -> str:
+    """ケース別の生スコアをHTML表にする。難しいケースが上、行内最良を強調。
+
+    max_rows を超える場合は難しい順に先頭 max_rows 件だけを出し、
+    省略した件数を明記する（暗黙の切り捨てをしない）。
+    """
+    rows = case_scores(records)
+    hib = records[0].higher_is_better
+    names = [r.trial_name for r in records]
+    shown = rows[:max_rows] if max_rows else rows
+    omitted = len(rows) - len(shown)
+
+    head = ("<tr><th>case</th><th>best</th><th>spread</th>"
+            + "".join(f"<th>{html.escape(n)}</th>" for n in names) + "</tr>")
+    body = []
+    for r in shown:
+        cells = []
+        for n in names:
+            v = r["scores"][n]
+            if v is None:
+                cells.append("<td class='num'>-</td>")
+            else:
+                is_best = v == r["best"]
+                cls = "num bestcell" if is_best else "num"
+                cells.append(f"<td class='{cls}'>{v:,.5g}</td>")
+        body.append(
+            f"<tr><td>{html.escape(r['case_id'])}</td>"
+            f"<td class='num'>{r['best']:,.5g}</td>"
+            f"<td class='num'>{r['spread']:,.5g}</td>"
+            + "".join(cells) + "</tr>"
+        )
+    note = ""
+    if omitted > 0:
+        note = (f"<p class='note'>難しい順に上位{len(shown)}ケースを表示"
+                f"（残り{omitted}件は省略）。</p>")
+    order_note = "小さいほど良い指標" if not hib else "大きいほど良い指標"
+    return (f"<p class='note'>{order_note}。best=ケース内最良値、"
+            "spread=最良と最悪の差。</p>"
+            f"<table>{head}{''.join(body)}</table>{note}")
 
 
 def case_heatmap_figure(records: list[TrialRecord], hib: bool):

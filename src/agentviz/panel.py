@@ -297,6 +297,34 @@ def decision_leverage(project: str, groups: str) -> str:
     }, ensure_ascii=False)
 
 
+def case_scores(project: str, case_id: str = "") -> str:
+    """ケース別の生スコアをJSONで返す。難しいケース順。
+
+    相対ヒートマップ（ケース内正規化）ではケースの絶対的な難易度が消える。
+    ここは正規化前の生スコアで、そのケースでの最良値が悪い順（=難しい順）に並ぶ。
+    各行: {case_id, best, worst, spread, scores: {試行名: スコア|null}}。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        case_id: 指定するとそのケース1件だけを返す（省略で全ケース）
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    try:
+        rows = _report.case_scores(records)
+    except ValueError as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    if case_id.strip():
+        picked = [r for r in rows if r["case_id"] == case_id.strip()]
+        if not picked:
+            return json.dumps(
+                {"error": f"unknown case {case_id.strip()!r}",
+                 "cases": [r["case_id"] for r in rows]}, ensure_ascii=False)
+        rows = picked
+    return json.dumps(rows, ensure_ascii=False)
+
+
 def list_metric(project: str, metric: str) -> str:
     """任意メトリクスの試行横断の値をJSONで返す。
 
@@ -324,10 +352,28 @@ def list_metric(project: str, metric: str) -> str:
 
 # ---------- 人間向けUI ----------
 
+def _case_detail_frame(records):
+    """ケース別生スコアの表示用DataFrame。難しいケースが上。"""
+    import pandas as pd
+
+    if not records or not any(r.cases for r in records):
+        return pd.DataFrame()
+    rows = _report.case_scores(records)
+    return pd.DataFrame([
+        {"case": r["case_id"],
+         "best": round(r["best"], 5),
+         "spread": round(r["spread"], 5),
+         **{n: (round(v, 5) if v is not None else None)
+            for n, v in r["scores"].items()}}
+        for r in rows
+    ])
+
+
 def _load_view(project: str):
     if not project:
-        return ([], None, gr.update(choices=[]), gr.update(choices=[]),
-                gr.update(choices=[]), gr.update(choices=[]), None, None)
+        return ([], None, gr.update(value=None), gr.update(choices=[]),
+                gr.update(choices=[]), gr.update(choices=[]),
+                gr.update(choices=[]), None, None)
     ledger = TrialLedger(project)
     records = ledger.fetch_trials(limit=VIEW_LIMIT)
     rows = [
@@ -345,6 +391,7 @@ def _load_view(project: str):
     return (
         rows,
         fig,
+        _case_detail_frame(records),
         gr.update(choices=trial_names, value=[]),
         gr.update(choices=case_ids, value=[]),
         gr.update(choices=trial_names, value=default_a),
@@ -485,6 +532,14 @@ def build_app() -> gr.Blocks:
         heatmap = gr.Plot(label="ケース別×試行別 相対スコア")
 
         gr.Markdown(
+            "### ケース別詳細（生スコア）\n"
+            "相対ヒートマップはケース内で正規化するため、ケースの絶対的な難易度が消える。"
+            "ここは生スコアで、**難しいケース（best列が悪い）が上**。"
+        )
+        case_df = gr.Dataframe(label="ケース別 生スコア（難しい順）",
+                               interactive=False)
+
+        gr.Markdown(
             "### 2試行の差\n"
             "ヒートマップはケース内で正規化するため、特定の2試行の差は読み取れない。"
             "ここはケース単位の生の差。**平均とケース多数決が食い違うことがある**ので両方出す。"
@@ -547,7 +602,7 @@ def build_app() -> gr.Blocks:
         dec_msg = gr.Markdown()
 
         # UI内部コールバックはMCPツールとして露出させない (api_name=False)
-        view_outputs = [trials_df, heatmap, sel_trials, sel_cases,
+        view_outputs = [trials_df, heatmap, case_df, sel_trials, sel_cases,
                         cmp_a, cmp_b, paired, leverage]
         # change はブラウザ環境によって発火しないことがあるため select も併用する
         project.change(_load_view, [project], view_outputs, api_name=False)
@@ -594,6 +649,7 @@ def build_app() -> gr.Blocks:
         gr.api(strata_means, api_name="strata_means")
         gr.api(decision_leverage, api_name="decision_leverage")
         gr.api(list_metric, api_name="list_metric")
+        gr.api(case_scores, api_name="case_scores")
     return app
 
 
