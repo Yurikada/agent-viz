@@ -152,6 +152,41 @@ def propose_decision(
     return json.dumps(d.to_dict(), ensure_ascii=False)
 
 
+def revise_option(decision_id: str, key: str, evidence_trials: str = "",
+                  measured: str = "", note: str = "", reason: str = "") -> str:
+    """選択肢1つの根拠の状態（evidence_trials / measured / note）を改訂する。
+
+    採用（chosen / rationale）には触れない帳簿付け専用の口。
+    未測定→測定済みへの更新や、効き幅の前提『1決定=1因子』を満たすよう
+    根拠試行を組み直すときに使う。空文字の項目は変更しない。
+
+    Args:
+        decision_id: list_decisions が返す id
+        key: 対象の選択肢キー
+        evidence_trials: 根拠試行名（カンマ区切り。空なら変更しない）
+        measured: "true" | "false"（空なら変更しない）
+        note: 選択肢の注記（空なら変更しない）
+        reason: なぜ根拠が変わったのか（必須）
+    """
+    kwargs: dict = {}
+    if evidence_trials.strip():
+        kwargs["evidence_trials"] = [t.strip() for t in evidence_trials.split(",")
+                                     if t.strip()]
+    if measured.strip():
+        if measured.strip().lower() not in ("true", "false"):
+            return json.dumps({"error": "measured must be 'true' or 'false'"},
+                              ensure_ascii=False)
+        kwargs["measured"] = measured.strip().lower() == "true"
+    if note.strip():
+        kwargs["note"] = note
+    try:
+        d = _decisions.revise_option(decision_id.strip(), key.strip(),
+                                     reason=reason, **kwargs)
+    except (DecisionError, KeyError) as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    return json.dumps(d.to_dict(), ensure_ascii=False)
+
+
 def decide(decision_id: str, chosen: str, rationale: str, vault_ref: str = "") -> str:
     """決定点に対して選択肢を1つ選んで閉じる。**人間の判断を記録するための口である。**
 
@@ -553,6 +588,7 @@ def build_app() -> gr.Blocks:
         gr.api(list_decisions, api_name="list_decisions")
         gr.api(propose_decision, api_name="propose_decision")
         gr.api(decide, api_name="decide")
+        gr.api(revise_option, api_name="revise_option")
         gr.api(compare_trials, api_name="compare_trials")
         gr.api(strata_means, api_name="strata_means")
         gr.api(decision_leverage, api_name="decision_leverage")

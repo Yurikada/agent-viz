@@ -17,6 +17,14 @@
   {"event": "propose", "id": ..., "question": ..., "options": [...], ...}
   {"event": "decide", "id": ..., "chosen": ..., "rationale": ..., "ts": ...}
   {"event": "supersede", "id": ..., "reason": ..., "ts": ...}
+  {"event": "revise_option", "id": ..., "key": ..., "reason": ..., "ts": ...,
+   "evidence_trials": [...], "measured": ..., "note": ...}   # 変更項目のみ
+
+revise_option は**根拠の状態**（evidence_trials / measured / note）だけを改訂する。
+根拠は時間とともに変わる（未測定が測定済みになる、効き幅の前提を満たすよう
+試行を組み直す）が、決定の同一性は変わらないためである。問いや選択肢の**意味**
+（key / summary）が壊れた場合は従来どおり supersede して再登録する。
+propose イベントは書き換えないので、登録時点の根拠は履歴として常に残る。
 """
 
 from __future__ import annotations
@@ -176,6 +184,53 @@ class DecisionStore:
         })
         return next(x for x in self.list() if x.id == decision_id)
 
+    def revise_option(
+        self,
+        decision_id: str,
+        key: str,
+        evidence_trials: list | None = None,
+        measured: bool | None = None,
+        note: str | None = None,
+        reason: str = "",
+    ) -> Decision:
+        """選択肢1つの根拠の状態を改訂する。渡した項目だけが変わる。
+
+        対象は evidence_trials / measured / note のみ。key と summary は
+        選択肢の**意味**なので触れない（意味が壊れたら supersede して再登録）。
+        chosen / rationale / status にも触れない。decide 済みの決定にも使えるが、
+        決定時点で本人が見ていた根拠は propose イベント（と decide より前の
+        改訂イベント）として履歴に残るため、後からの改訂と混ざらない。
+
+        reason は必須。「なぜ根拠が変わったのか」が残らないと、
+        効き幅の値が動いた理由を後から辿れなくなる。
+        """
+        if not reason.strip():
+            raise DecisionError("reason is required")
+        if evidence_trials is None and measured is None and note is None:
+            raise DecisionError("nothing to revise")
+        current = {d.id: d for d in self.list()}
+        if decision_id not in current:
+            raise KeyError(f"unknown decision id {decision_id!r}")
+        d = current[decision_id]
+        if d.status == "superseded":
+            raise DecisionError(
+                f"decision {decision_id!r} is superseded; its record is frozen"
+            )
+        if key not in d.option_keys:
+            raise DecisionError(
+                f"key must be one of {d.option_keys}, got {key!r}"
+            )
+        ev: dict = {"event": "revise_option", "id": decision_id, "key": key,
+                    "reason": reason.strip(), "ts": _now()}
+        if evidence_trials is not None:
+            ev["evidence_trials"] = list(evidence_trials)
+        if measured is not None:
+            ev["measured"] = bool(measured)
+        if note is not None:
+            ev["note"] = note
+        self._append(ev)
+        return next(x for x in self.list() if x.id == decision_id)
+
     def supersede(self, decision_id: str, reason: str) -> Decision:
         """前提が崩れた決定を無効化する。決定は消さずに履歴として残す。"""
         current = {d.id: d for d in self.list()}
@@ -208,6 +263,16 @@ class DecisionStore:
                     d = items[ev["id"]]
                     d.status = "superseded"
                     d.superseded_reason = ev.get("reason", "")
+                elif kind == "revise_option" and ev.get("id") in items:
+                    d = items[ev["id"]]
+                    for o in d.options:
+                        if o.key == ev.get("key"):
+                            if "evidence_trials" in ev:
+                                o.evidence_trials = list(ev["evidence_trials"])
+                            if "measured" in ev:
+                                o.measured = bool(ev["measured"])
+                            if "note" in ev:
+                                o.note = ev["note"]
         out = list(items.values())
         if project is not None:
             out = [d for d in out if d.project == project]

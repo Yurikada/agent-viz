@@ -131,3 +131,84 @@ class TestFiltering:
         store = make_store(tmp_path)
         assert store.list() == []
         assert store.ready() == []
+
+
+class TestReviseOption:
+    """根拠の状態（evidence_trials / measured / note）だけを改訂するイベント。
+
+    効き幅の前提『1決定=1因子』を満たすよう根拠試行を組み直す・
+    未測定が測定済みになる、という2つの実需（House Prices d6000598）から生まれた。
+    supersede と違い、決定の同一性と decide の記録には触れない。
+    """
+
+    def test_revise_evidence_and_measured(self, tmp_path):
+        store = make_store(tmp_path)
+        d = store.propose("p", "q", OPTIONS)
+        out = store.revise_option(
+            d.id, "D", evidence_trials=["huber__final"], measured=True,
+            note="確定測定 0.137249", reason="E016で測定済みになった")
+        opt = {o.key: o for o in out.options}["D"]
+        assert opt.evidence_trials == ["huber__final"]
+        assert opt.measured is True
+        assert opt.note == "確定測定 0.137249"
+        assert out.unmeasured == []
+
+    def test_partial_revision_leaves_other_fields(self, tmp_path):
+        store = make_store(tmp_path)
+        d = store.propose("p", "q", OPTIONS)
+        out = store.revise_option(d.id, "A", note="model=EN固定",
+                                  reason="前提1対応")
+        opt = {o.key: o for o in out.options}["A"]
+        assert opt.note == "model=EN固定"
+        assert opt.evidence_trials == ["dense__ElasticNet"]  # 変更していない
+        assert opt.measured is True
+
+    def test_reason_required(self, tmp_path):
+        store = make_store(tmp_path)
+        d = store.propose("p", "q", OPTIONS)
+        with pytest.raises(DecisionError, match="reason"):
+            store.revise_option(d.id, "A", note="x")
+
+    def test_nothing_to_revise_rejected(self, tmp_path):
+        store = make_store(tmp_path)
+        d = store.propose("p", "q", OPTIONS)
+        with pytest.raises(DecisionError, match="nothing to revise"):
+            store.revise_option(d.id, "A", reason="r")
+
+    def test_unknown_key_rejected(self, tmp_path):
+        store = make_store(tmp_path)
+        d = store.propose("p", "q", OPTIONS)
+        with pytest.raises(DecisionError, match="key must be one of"):
+            store.revise_option(d.id, "Z", note="x", reason="r")
+
+    def test_decided_decision_can_still_be_revised(self, tmp_path):
+        """decide後の帳簿付け（測定済み化など）は正当。decideの記録は不変。"""
+        store = make_store(tmp_path)
+        d = store.propose("p", "q", OPTIONS)
+        store.decide(d.id, "B", "理由")
+        out = store.revise_option(d.id, "D", measured=True, reason="後から測定")
+        assert out.status == "decided"
+        assert out.chosen == "B"
+        assert {o.key: o for o in out.options}["D"].measured is True
+
+    def test_superseded_decision_is_frozen(self, tmp_path):
+        store = make_store(tmp_path)
+        d = store.propose("p", "q", OPTIONS)
+        store.supersede(d.id, "前提が崩れた")
+        with pytest.raises(DecisionError, match="frozen"):
+            store.revise_option(d.id, "A", note="x", reason="r")
+
+    def test_history_is_append_only(self, tmp_path):
+        """propose イベントは書き換えられない。登録時点の根拠は履歴に残る。"""
+        import json as _json
+        store = make_store(tmp_path)
+        d = store.propose("p", "q", OPTIONS)
+        store.revise_option(d.id, "A", evidence_trials=["new__EN"],
+                            reason="組み直し")
+        lines = [_json.loads(x) for x in
+                 store.path.read_text(encoding="utf-8").splitlines()]
+        propose = next(e for e in lines if e["event"] == "propose")
+        original_a = next(o for o in propose["options"] if o["key"] == "A")
+        assert original_a["evidence_trials"] == ["dense__ElasticNet"]
+        revise = next(e for e in lines if e["event"] == "revise_option")
+        assert revise["reason"] == "組み直し"
