@@ -1,6 +1,7 @@
 import pytest
 
 from agentviz import CaseResult, SchemaError, TrialLedger, TrialRecord, build_report
+from agentviz.report import case_heatmap_figure
 
 
 def make_record(name="t01", score=100.0, comment="baseline"):
@@ -77,3 +78,49 @@ class TestReport:
     def test_empty_raises(self):
         with pytest.raises(ValueError):
             build_report([])
+
+
+class TestCaseHeatmap:
+    """z はケース内で正規化されるため、生スコアは customdata で併走させる。
+
+    これが無いとケース自体の難易度（絶対水準）がレポートから消え、
+    「どのケースが難しいか」を後から読み取れなくなる。
+    """
+
+    def test_customdata_carries_raw_score_and_case_best(self):
+        records = [make_record(f"t{i:02d}", 100.0 + i * 10) for i in range(3)]
+        fig = case_heatmap_figure(records, hib=True)
+        heatmap = fig.data[0]
+        assert list(heatmap.y) == ["seed_0000", "seed_0001"]
+
+        # seed_0000 行: 生スコアは 40 / 44 / 48、ケース内最良は 48
+        raw_row = [cell[0] for cell in heatmap.customdata[0]]
+        best_row = [cell[1] for cell in heatmap.customdata[0]]
+        assert raw_row == pytest.approx([40.0, 44.0, 48.0])
+        assert best_row == pytest.approx([48.0] * 3)
+
+        # 正規化後の z は行ごとに best=100 へ揃うので、絶対水準は z からは読めない
+        assert max(heatmap.z[0]) == pytest.approx(100.0)
+        assert max(heatmap.z[1]) == pytest.approx(100.0)
+        # 生スコアの水準は行ごとに違う（40台 vs 60台）ことが customdata から分かる
+        assert max(cell[0] for cell in heatmap.customdata[1]) == pytest.approx(72.0)
+
+    def test_hovertemplate_exposes_absolute_values(self):
+        records = [make_record("t01", 100.0)]
+        fig = case_heatmap_figure(records, hib=True)
+        template = fig.data[0].hovertemplate
+        assert "customdata[0]" in template
+        assert "customdata[1]" in template
+
+    def test_lower_is_better_uses_min_as_case_best(self):
+        records = [make_record(f"t{i:02d}", 100.0 + i * 10) for i in range(3)]
+        fig = case_heatmap_figure(records, hib=False)
+        best_row = [cell[1] for cell in fig.data[0].customdata[0]]
+        assert best_row == pytest.approx([40.0] * 3)
+
+    def test_no_cases_returns_none(self):
+        record = TrialRecord(
+            project="p", domain="generic", trial_name="t",
+            primary_metric="m", metrics={"m": 1},
+        )
+        assert case_heatmap_figure([record], hib=True) is None

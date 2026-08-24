@@ -173,28 +173,39 @@ def case_heatmap_figure(records: list[TrialRecord], hib: bool):
         for c in r.cases:
             raw[c.case_id][r.trial_name] = float(c.score)
 
+    # z はケース内で best=100 に正規化した相対値。これだけだとケース自体の
+    # 難易度（絶対水準）が消えるため、生スコアとケース内最良値を customdata で併走させる。
     z = []
+    custom = []
     for cid in case_ids:
         scores = [v for v in raw[cid].values() if v is not None]
         best = (max(scores) if hib else min(scores)) if scores else None
         row = []
+        custom_row = []
         for r in records:
             v = raw[cid][r.trial_name]
             if v is None or best is None or best == 0:
                 row.append(None)
             else:
                 row.append(round(100 * (v / best if hib else best / v), 2))
+            custom_row.append([v, best])
         z.append(row)
+        custom.append(custom_row)
 
     fig = go.Figure(
         go.Heatmap(
             z=z,
             x=[r.trial_name for r in records],
             y=case_ids,
+            customdata=custom,
             zmin=0, zmax=100,
             colorscale="RdYlGn",
             colorbar=dict(title="rel."),
-            hovertemplate="case=%{y}<br>trial=%{x}<br>rel=%{z}<extra></extra>",
+            hovertemplate=(
+                "case=%{y}<br>trial=%{x}<br>rel=%{z}"
+                "<br>score=%{customdata[0]:.6g}"
+                "<br>case best=%{customdata[1]:.6g}<extra></extra>"
+            ),
         )
     )
     fig.update_layout(
