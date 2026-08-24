@@ -49,7 +49,8 @@ td.bestcell {{ background: var(--best-bg); font-weight: 600; }}
 {heatmap}
 <h2>3b. ケース別詳細（生スコア）</h2>
 <p class="note">相対ヒートマップはケース内で正規化するため、ケースの絶対的な難易度が消える。
-ここは生スコアで、<strong>難しいケース（最良値が悪い）が上</strong>。行内の最良セルを強調。</p>
+ここは生スコアで、<strong>難しいケース（最良値が悪い）が上</strong>。
+図は点の横位置=絶対水準、範囲線=ケース内のばらつき。表は精密値で、行内の最良セルを強調。</p>
 {case_detail}
 {paired_section}
 {gap_section}
@@ -142,9 +143,14 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
     parts_table = _run_table(records, metric, hib)
     parts_prog = _progression(records, metric)
     parts_heat = _case_heatmap(records, hib)
-    parts_case_detail = (case_detail_table(records)
-                         if any(r.cases for r in records)
-                         else "<p class='note'>ケース情報なし</p>")
+    if any(r.cases for r in records):
+        detail_fig = case_detail_figure(records)
+        parts_case_detail = (
+            detail_fig.to_html(full_html=False, include_plotlyjs=False)
+            + case_detail_table(records)
+        )
+    else:
+        parts_case_detail = "<p class='note'>ケース情報なし</p>"
     parts_paired = _paired_section(records, hib)
     parts_gap = _gap_section(records, metric)
 
@@ -617,6 +623,59 @@ def case_scores(records: list[TrialRecord]) -> list[dict]:
     # hib=False: 最良値が大きいケースほど難しい（降順） / hib=True はその逆
     rows.sort(key=lambda r: r["best"], reverse=not hib)
     return rows
+
+
+def case_detail_figure(records: list[TrialRecord]):
+    """ケース別生スコアのドットストリップ図。難しいケースが上。
+
+    表は精密だが視覚的なスキャンに向かない。ここでは絶対難易度を
+    「点の横位置」、ケース内のばらつきを「範囲線の長さ」として見せる。
+    値がすべて正で最大/最小比が10を超える場合（全ゼロ基準のような
+    桁違いの試行を含む場合）は対数軸に切り替え、タイトルに明記する。
+    """
+    rows = case_scores(records)
+    if not rows:
+        return None
+    names = [r.trial_name for r in records]
+    cases = [r["case_id"] for r in rows]
+
+    fig = go.Figure()
+    # ケースごとの最良〜最悪の範囲線（None区切りの単一トレース）
+    xs: list = []
+    ys: list = []
+    for r in rows:
+        vals = [v for v in r["scores"].values() if v is not None]
+        xs += [min(vals), max(vals), None]
+        ys += [r["case_id"], r["case_id"], None]
+    fig.add_trace(go.Scatter(
+        x=xs, y=ys, mode="lines", line=dict(color="#9aa4ad", width=1),
+        showlegend=False, hoverinfo="skip",
+    ))
+    for n in names:
+        fig.add_trace(go.Scatter(
+            x=[r["scores"][n] for r in rows], y=cases,
+            mode="markers", name=n,
+            marker=dict(size=8, opacity=0.85,
+                        line=dict(width=0.5, color="#555")),
+            hovertemplate="case=%{y}<br>" + n + "=%{x:,.6g}<extra></extra>",
+        ))
+
+    all_vals = [v for r in rows for v in r["scores"].values() if v is not None]
+    use_log = min(all_vals) > 0 and max(all_vals) / min(all_vals) > 10
+    title = "ケース別 生スコア（難しいケースが上）"
+    if use_log:
+        fig.update_xaxes(type="log")
+        title += " — 対数軸（試行間で桁が違うため）"
+    fig.update_yaxes(categoryorder="array",
+                     categoryarray=list(reversed(cases)))
+    fig.update_layout(
+        height=max(320, 24 * len(cases) + 160),
+        margin=dict(l=110, r=20, t=40, b=40),
+        xaxis_title=records[0].primary_metric + "（ケースの生スコア）",
+        legend=dict(orientation="h", y=-0.15),
+        title=dict(text=title, font=dict(size=12)),
+    )
+    return fig
 
 
 def case_detail_table(records: list[TrialRecord], max_rows: int = 40) -> str:

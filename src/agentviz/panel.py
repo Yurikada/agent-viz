@@ -23,6 +23,7 @@ from .feedback import PRIORITIES, FeedbackStore
 from .ledger import TrialLedger, list_projects
 from . import report as _report
 from .report import (
+    case_detail_figure,
     case_heatmap_figure,
     decision_leverage_figure,
     paired_diff_figure,
@@ -371,7 +372,7 @@ def _case_detail_frame(records):
 
 def _load_view(project: str):
     if not project:
-        return ([], None, gr.update(value=None), gr.update(choices=[]),
+        return ([], None, None, gr.update(value=None), gr.update(choices=[]),
                 gr.update(choices=[]), gr.update(choices=[]),
                 gr.update(choices=[]), None, None)
     ledger = TrialLedger(project)
@@ -391,6 +392,7 @@ def _load_view(project: str):
     return (
         rows,
         fig,
+        case_detail_figure(records) if any(r.cases for r in records) else None,
         _case_detail_frame(records),
         gr.update(choices=trial_names, value=[]),
         gr.update(choices=case_ids, value=[]),
@@ -535,7 +537,9 @@ def build_app() -> gr.Blocks:
             "### ケース別詳細（生スコア）\n"
             "相対ヒートマップはケース内で正規化するため、ケースの絶対的な難易度が消える。"
             "ここは生スコアで、**難しいケース（best列が悪い）が上**。"
+            "図は点の横位置=絶対水準、範囲線=ケース内のばらつき。表は精密値。"
         )
+        case_plot = gr.Plot(label="ケース別 生スコア（ドットストリップ、難しい順）")
         case_df = gr.Dataframe(label="ケース別 生スコア（難しい順）",
                                interactive=False)
 
@@ -602,8 +606,8 @@ def build_app() -> gr.Blocks:
         dec_msg = gr.Markdown()
 
         # UI内部コールバックはMCPツールとして露出させない (api_name=False)
-        view_outputs = [trials_df, heatmap, case_df, sel_trials, sel_cases,
-                        cmp_a, cmp_b, paired, leverage]
+        view_outputs = [trials_df, heatmap, case_plot, case_df, sel_trials,
+                        sel_cases, cmp_a, cmp_b, paired, leverage]
         # change はブラウザ環境によって発火しないことがあるため select も併用する
         project.change(_load_view, [project], view_outputs, api_name=False)
         project.select(_load_view, [project], view_outputs, api_name=False)

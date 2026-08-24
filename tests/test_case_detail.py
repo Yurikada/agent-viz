@@ -7,7 +7,7 @@
 import pytest
 
 from agentviz import CaseResult, TrialRecord, build_report
-from agentviz.report import case_detail_table, case_scores
+from agentviz.report import case_detail_figure, case_detail_table, case_scores
 
 
 def rec(name, cases, hib=False):
@@ -68,6 +68,27 @@ class TestCaseDetailTable:
         assert "残り7件は省略" in html_out
         # 難しい順の先頭 = 最良値最大の f09
         assert html_out.index("f09") < html_out.index("f08")
+
+    def test_figure_traces_and_order(self):
+        a = rec("a", [("f1", 0.10), ("f2", 0.50)])
+        b = rec("b", [("f1", 0.12), ("f2", 0.60)])
+        fig = case_detail_figure([a, b])
+        # 範囲線1本 + 試行2本
+        assert len(fig.data) == 3
+        assert {t.name for t in fig.data[1:]} == {"a", "b"}
+        # 難しいケースが上（plotlyは下から積むため配列は逆順）
+        assert list(fig.layout.yaxis.categoryarray) == ["f1", "f2"]
+        assert fig.layout.xaxis.type != "log"  # 比10倍以内は線形軸
+
+    def test_figure_log_axis_for_orders_of_magnitude(self):
+        a = rec("a", [("f1", 0.1), ("f2", 0.2)])
+        z = rec("zero-like", [("f1", 4.4), ("f2", 4.5)])
+        fig = case_detail_figure([a, z])
+        assert fig.layout.xaxis.type == "log"
+        assert "対数軸" in fig.layout.title.text
+
+    def test_figure_none_without_cases(self):
+        assert case_detail_figure([rec("a", [])]) is None
 
     def test_build_report_includes_section(self):
         a = rec("a", [("f1", 0.1)])
