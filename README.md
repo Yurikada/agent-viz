@@ -76,20 +76,49 @@ UIのドロップダウン選択が反映されない環境では「再読込」
 `decisions` が持つのは作業面（選択肢・根拠リンク・状態）で、`vault_ref` でVault側を指す。
 同じ文章を両方に持たない。
 
-エージェント向けMCPツール: `list_trials` / `list_feedback` / `resolve_feedback` / `add_feedback`
-/ `list_decisions` / `propose_decision` / `decide`
-
 `decide` は**人間の判断を記録するための口**である。エージェントが選択肢を並べ（`propose_decision`）、
 人間が選ぶ。`chosen` は登録済みキーに限られ、自由記述は受け付けない（後から機械的に辿れなくなるため）。
+`revise_option` は根拠の状態（evidence_trials / measured / note）だけを理由付きで改訂する
+（登録時点の根拠はイベントとして常に履歴に残る）。
 
-## 実運用の適用例
+## 判断ビュー（実装済み）
 
-- `examples/ingest_house_prices.py` — Kaggle House Prices のモデル選択比較を12試行として取込
-- `examples/ingest_house_prices_outliers.py` — その手前にある外れ値の扱いA/B/Cを6試行として取込
-- `examples/ingest_ahc069.py` — AHC自前ランナーの実測ログを取込
+「平均の順位表」だけでは判断できない、が実戦で繰り返し出たため、判断の骨格を部品化した。
+すべて **人間=図 / エージェント=JSON** の二面で提供する。
+
+- **ペア差** `paired_diff` — 2試行のケース単位差。**平均の符号とケース多数決が食い違う場合に
+  警告**（食い違ったら順位を主張できない。実データで複数回発火した）
+- **層別平均** `strata_means` — 「この層では順位が入れ替わる」を出す。層の定義（ドメイン知識）は
+  呼び出し側が持つ
+- **効き幅** `decision_leverage` — どの決定を先に決めるべきか。前提2つ（1決定=1因子、
+  生きている選択肢のみ）を毎回premisesとして同梱
+- **ケース別詳細** `case_scores` / ドットストリップ図 — 相対ヒートマップで消える
+  「ケースの絶対難易度」を並び順として受動的に目に入れる
+- **オラクル余地** `headroom` — 制約緩和系の案（scheduled sampling等）は実装前に
+  オラクル走行で上限を測る。オラクル採用不可・上限であること・閾値未満なら系統見送り、を
+  premisesに同梱
+- **汎化ギャップ散布図** — `lb_score` / `oos_score` 付き試行が2つ以上で自動表示
+
+## 運用部品
+
+- **試行アーカイブ** `set_archived` / `archive_trial` — フェーズが進んで決着した試行を
+  可逆に非表示化し、可視化の分解能を保つ（削除しない。履歴はMLflowに残る）
+- **ダークモード** — レポートはprefers-color-scheme対応（Plotly図はrelayoutで追随）
+- パネルMCPツール15本（読み取り13＋書き込みは `add_feedback` 系と `decide` / `archive_trial` のみ）
+
+## 実運用の適用例（ケーススタディ）
+
+- [kaggle-store-sales-workflow](https://github.com/Yurikada/kaggle-store-sales-workflow) —
+  時系列検証設計。**12決定を決定点として帳簿化**し、分割設計・ベースライン・特徴・採用可否を
+  すべて「測ってから決める」で運用。CV改善のLB転移分析まで
+- [kaggle-house-prices-workflow](https://github.com/Yurikada/kaggle-house-prices-workflow) —
+  nested-CVモデル選択。ケース別ヒートマップが平均の順位に隠れた層別反転を検出した初適用
+- `examples/ingest_ahc069.py` — AHC自前ランナーの実測ログ1133試行の取込
 
 ## ロードマップ
 
-- pahcer形式アダプタ（実物の出力が手に入ったときに追加。現状ローカルに実物なしのため未実装）
-- レポートのサイズ最適化（Plotly同梱で約4.9MB/枚。ただしエージェントの読み取りには支障なしと実測済み）
-- ケースの絶対水準を色や並び順として目に入る形にする（hoverは能動的に触らないと見えず、注意の配分に届かない）
+- 残差相関行列のビュー化（ブレンド多様性の判断で手組みした。部品化候補）
+- 名前付き層ストア（人間の「指差し」の永続化）
+- run alias（同一測定を複数の決定文脈から参照。試行の流用が可視性を壊した教訓から）
+- pahcer形式アダプタ（実物の出力が手に入ったときに追加）
+- レポートのサイズ最適化（Plotly同梱で約4.9MB/枚。エージェントの読み取りには支障なしと実測済み）
