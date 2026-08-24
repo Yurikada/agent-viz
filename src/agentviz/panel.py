@@ -17,6 +17,7 @@ import os
 
 import gradio as gr
 
+from .decisions import DecisionError, DecisionStore
 from .feedback import PRIORITIES, FeedbackStore
 from .ledger import TrialLedger, list_projects
 from .report import case_heatmap_figure
@@ -24,6 +25,7 @@ from .report import case_heatmap_figure
 VIEW_LIMIT = 20
 
 _store = FeedbackStore()
+_decisions = DecisionStore()
 
 
 # ---------- エージェント向けAPI（MCPツールにもなる） ----------
@@ -97,6 +99,71 @@ def add_feedback(project: str, instruction: str, trials: str = "",
     return json.dumps(fb.to_dict(), ensure_ascii=False)
 
 
+def list_decisions(project: str = "", status: str = "open") -> str:
+    """決定点をJSONで返す。決められる状態のものには ready=true が付く。
+
+    Args:
+        project: プロジェクト名で絞り込み（空なら全件）
+        status: "open" | "decided" | "superseded" | "" （全件）
+    """
+    ready_ids = {d.id for d in _decisions.ready(project or None)}
+    items = _decisions.list(project or None, status or None)
+    return json.dumps(
+        [{**d.to_dict(), "ready": d.id in ready_ids} for d in items],
+        ensure_ascii=False,
+    )
+
+
+def propose_decision(
+    project: str,
+    question: str,
+    options: str,
+    blocks: str = "",
+    vault_ref: str = "",
+) -> str:
+    """決定点を登録する。人間が選ぶための選択肢を並べる。採用は行わない。
+
+    Args:
+        project: プロジェクト名
+        question: 決めるべき問い
+        options: 選択肢。JSON配列（key/summary/measured/evidence_trials/note）か、
+            "A: 現状維持" 形式をカンマではなく改行で区切った文字列
+        blocks: この決定が決まるまで進めない decision id（カンマ区切り、省略可）
+        vault_ref: Vault側の記述への参照（正本はVault）
+    """
+    parsed = options.strip()
+    if parsed.startswith("["):
+        opts = json.loads(parsed)
+    else:
+        opts = [line for line in parsed.splitlines() if line.strip()]
+    try:
+        d = _decisions.propose(
+            project=project, question=question, options=opts,
+            blocks=[b.strip() for b in blocks.split(",") if b.strip()],
+            vault_ref=vault_ref,
+        )
+    except (DecisionError, json.JSONDecodeError) as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    return json.dumps(d.to_dict(), ensure_ascii=False)
+
+
+def decide(decision_id: str, chosen: str, rationale: str, vault_ref: str = "") -> str:
+    """決定点に対して選択肢を1つ選んで閉じる。**人間の判断を記録するための口である。**
+
+    Args:
+        decision_id: list_decisions が返す id
+        chosen: 選んだ選択肢のキー。登録済みのものに限る
+        rationale: なぜそれを選んだかの理由（必須）
+        vault_ref: Vault側の記述への参照
+    """
+    try:
+        d = _decisions.decide(decision_id.strip(), chosen.strip(), rationale,
+                              vault_ref=vault_ref)
+    except (DecisionError, KeyError) as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    return json.dumps(d.to_dict(), ensure_ascii=False)
+
+
 # ---------- 人間向けUI ----------
 
 def _load_view(project: str):
@@ -147,6 +214,59 @@ def _feedback_rows():
 FEEDBACK_HEADERS = ["id", "status", "priority", "project", "trials", "cases",
                     "instruction", "resolution"]
 
+DECISION_HEADERS = ["id", "状態", "project", "問い", "選択肢",
+                    "未測定", "選択", "理由", "Vault"]
+
+
+def _decision_rows(project=None):
+    ready = {d.id for d in _decisions.ready(project or None)}
+    rows = []
+    for d in reversed(_decisions.list(project or None)):
+        # 未測定の選択肢を明示する。測った中で最良を「最良」と誤読させないため。
+        state = d.status if d.status != "open" else (
+            "決められる" if d.id in ready else "待ち"
+        )
+        rows.append([
+            d.id, state, d.project, d.question,
+            " / ".join(f"{o.key}{'' if o.measured else '*'}" for o in d.options),
+            ", ".join(d.unmeasured) or "-",
+            d.chosen or "-", d.rationale or "-", d.vault_ref or "-",
+        ])
+    return rows
+
+
+def _decision_choices(project=None):
+    return [f"{d.id}  {d.question}" for d in _decisions.ready(project or None)]
+
+
+def _option_choices(decision_label):
+    if not decision_label:
+        return gr.update(choices=[])
+    did = decision_label.split()[0]
+    match = [d for d in _decisions.list() if d.id == did]
+    if not match:
+        return gr.update(choices=[])
+    return gr.update(choices=[
+        f"{o.key}: {o.summary}{'' if o.measured else '（未測定）'}"
+        for o in match[0].options
+    ], value=None)
+
+
+def _decide_ui(decision_label, option_label, rationale, vault_ref):
+    if not decision_label or not option_label:
+        return "⚠ 決定点と選択肢を選んでください", _decision_rows(), gr.update()
+    did = decision_label.split()[0]
+    key = option_label.split(":")[0].strip()
+    try:
+        d = _decisions.decide(did, key, rationale, vault_ref=vault_ref)
+    except (DecisionError, KeyError) as e:
+        return f"⚠ {e}", _decision_rows(), gr.update()
+    unblocked = [x.id for x in _decisions.ready() if did in x.blocks]
+    msg = f"決定しました: {d.id} → {d.chosen}"
+    if unblocked:
+        msg += f"（これで決められるようになった: {', '.join(unblocked)}）"
+    return msg, _decision_rows(), gr.update(choices=_decision_choices())
+
 
 def build_app() -> gr.Blocks:
     with gr.Blocks(title="agentviz panel") as app:
@@ -186,6 +306,23 @@ def build_app() -> gr.Blocks:
             res_note = gr.Textbox(label="対応内容", scale=3)
             res_btn = gr.Button("クローズ", scale=1)
 
+        gr.Markdown(
+            "### 決定点\n"
+            "選択肢の `*` は**未測定**を表す。確定した判断の記述はVaultが正本で、"
+            "ここは作業面（選択肢・根拠・状態）を持つ。"
+        )
+        dec_df = gr.Dataframe(headers=DECISION_HEADERS, interactive=False,
+                              value=_decision_rows(), wrap=True)
+        with gr.Row():
+            dec_sel = gr.Dropdown(label="決定点（依存が解けたものだけ）",
+                                  choices=_decision_choices(), scale=3)
+            dec_opt = gr.Dropdown(label="選ぶ選択肢", choices=[], scale=2)
+        with gr.Row():
+            dec_why = gr.Textbox(label="理由（必須）", scale=3)
+            dec_ref = gr.Textbox(label="Vault参照", scale=1)
+            dec_btn = gr.Button("決定", variant="primary", scale=1)
+        dec_msg = gr.Markdown()
+
         # UI内部コールバックはMCPツールとして露出させない (api_name=False)
         view_outputs = [trials_df, heatmap, sel_trials, sel_cases]
         # change はブラウザ環境によって発火しないことがあるため select も併用する
@@ -202,11 +339,25 @@ def build_app() -> gr.Blocks:
         res_btn.click(_resolve_ui, [res_id, res_note], [submit_msg, fb_df],
                       api_name=False)
 
+        # 決定点。change/select 併用は上と同じ理由（合成クリックで change が
+        # 発火しない環境があるため）。
+        dec_sel.change(_option_choices, [dec_sel], [dec_opt], api_name=False)
+        dec_sel.select(_option_choices, [dec_sel], [dec_opt], api_name=False)
+        dec_btn.click(_decide_ui, [dec_sel, dec_opt, dec_why, dec_ref],
+                      [dec_msg, dec_df, dec_sel], api_name=False)
+        reload_btn.click(
+            lambda: (_decision_rows(), gr.update(choices=_decision_choices())),
+            None, [dec_df, dec_sel], api_name=False,
+        )
+
         # エージェント向けMCPツール（UIには出ないAPIエンドポイント）
         gr.api(list_trials, api_name="list_trials")
         gr.api(list_feedback, api_name="list_feedback")
         gr.api(resolve_feedback, api_name="resolve_feedback")
         gr.api(add_feedback, api_name="add_feedback")
+        gr.api(list_decisions, api_name="list_decisions")
+        gr.api(propose_decision, api_name="propose_decision")
+        gr.api(decide, api_name="decide")
     return app
 
 
