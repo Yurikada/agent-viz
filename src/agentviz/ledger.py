@@ -18,6 +18,7 @@ from .schema import TrialRecord
 
 TRIAL_ARTIFACT = "trial.json"
 REPORT_ARTIFACT = "report.html"
+ARCHIVED_TAG = "agentviz.archived"
 
 DEFAULT_STORE = Path(
     os.environ.get(
@@ -85,21 +86,24 @@ class TrialLedger:
                 mlflow.log_artifact(str(ap))
             return run.info.run_id
 
-    def fetch_trials(self, limit: int | None = None) -> list[TrialRecord]:
-        """この実験の試行を古い順に返す。limit指定時は直近limit件。"""
-        kwargs = {}
-        order = "ASC"
-        if limit is not None:
-            order = "DESC"
-            kwargs["max_results"] = limit
+    def fetch_trials(self, limit: int | None = None,
+                     include_archived: bool = False) -> list[TrialRecord]:
+        """この実験の試行を古い順に返す。limit指定時は直近limit件。
+
+        アーカイブ済み（agentviz.archived=true）は既定で除外する。
+        フェーズが進んで決着済みの試行が可視化の分解能を下げるため、
+        履歴は消さず表示範囲だけを絞る（set_archivedで可逆に切替）。
+        """
         runs = mlflow.search_runs(
             experiment_ids=[self._experiment_id],
-            order_by=[f"attributes.start_time {order}"],
+            order_by=["attributes.start_time ASC"],
             output_format="list",
-            **kwargs,
         )
+        if not include_archived:
+            runs = [r for r in runs
+                    if r.data.tags.get(ARCHIVED_TAG) != "true"]
         if limit is not None:
-            runs = list(reversed(runs))
+            runs = runs[-limit:]
         records = []
         client = mlflow.MlflowClient(tracking_uri=self.tracking_uri)
         for run in runs:
@@ -110,6 +114,23 @@ class TrialLedger:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             records.append(TrialRecord.from_dict(data))
         return records
+
+    def set_archived(self, trial_name: str, archived: bool = True) -> int:
+        """試行名で該当runのアーカイブ状態を切り替える。戻り値は更新run数。
+
+        削除ではない: 台帳の履歴・アーティファクトはそのまま残り、
+        fetch_trials(include_archived=True) やMLflow UIからは常に見える。
+        """
+        runs = mlflow.search_runs(
+            experiment_ids=[self._experiment_id],
+            filter_string=f"tags.\"mlflow.runName\" = '{trial_name}'",
+            output_format="list",
+        )
+        client = mlflow.MlflowClient(tracking_uri=self.tracking_uri)
+        for run in runs:
+            client.set_tag(run.info.run_id, ARCHIVED_TAG,
+                           "true" if archived else "false")
+        return len(runs)
 
 
 def list_projects(store_dir: str | Path | None = None) -> list[str]:

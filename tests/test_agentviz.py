@@ -64,6 +64,26 @@ class TestLedger:
         assert got[1].comment == "neighborhood v2"
         assert got[1].cases[0].score == pytest.approx(120.0 * 0.4)
 
+    def test_archive_hides_reversibly(self, tmp_path):
+        ledger = TrialLedger("demo", store_dir=tmp_path)
+        ledger.log_trial(make_record("t01", 100.0))
+        ledger.log_trial(make_record("t02", 120.0))
+        assert ledger.set_archived("t01") == 1
+        # 既定ビューから消えるが、履歴としては残る
+        assert [g.trial_name for g in ledger.fetch_trials()] == ["t02"]
+        assert [g.trial_name for g in ledger.fetch_trials(include_archived=True)] \
+            == ["t01", "t02"]
+        # limitはフィルタ後に適用される（アーカイブ分で件数が欠けない）
+        assert [g.trial_name for g in ledger.fetch_trials(limit=1)] == ["t02"]
+        # 復帰できる
+        ledger.set_archived("t01", archived=False)
+        assert [g.trial_name for g in ledger.fetch_trials()] == ["t01", "t02"]
+
+    def test_archive_unknown_name_returns_zero(self, tmp_path):
+        ledger = TrialLedger("demo", store_dir=tmp_path)
+        ledger.log_trial(make_record("t01", 100.0))
+        assert ledger.set_archived("nope") == 0
+
 
 class TestReport:
     def test_build_report(self, tmp_path):

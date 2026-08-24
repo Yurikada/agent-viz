@@ -298,6 +298,33 @@ def decision_leverage(project: str, groups: str) -> str:
     }, ensure_ascii=False)
 
 
+def archive_trial(project: str, trial_name: str, archived: str = "true") -> str:
+    """試行をアーカイブ（既定ビューから非表示）する。削除ではなく可逆。
+
+    フェーズが進んで決着済みの試行が残っていると、ヒートマップ等の
+    可視化の分解能が下がる。履歴・アーティファクトはMLflowに残り、
+    archived="false" でいつでも戻せる。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        trial_name: 対象の試行名
+        archived: "true"（アーカイブ）| "false"（復帰）
+    """
+    if project not in list_projects():
+        return json.dumps({"error": f"unknown project {project!r}",
+                           "projects": list_projects()}, ensure_ascii=False)
+    if archived.strip().lower() not in ("true", "false"):
+        return json.dumps({"error": "archived must be 'true' or 'false'"},
+                          ensure_ascii=False)
+    flag = archived.strip().lower() == "true"
+    n = TrialLedger(project).set_archived(trial_name, flag)
+    if n == 0:
+        return json.dumps({"error": f"no run named {trial_name!r}"},
+                          ensure_ascii=False)
+    return json.dumps({"trial_name": trial_name, "archived": flag,
+                       "runs_updated": n}, ensure_ascii=False)
+
+
 def case_scores(project: str, case_id: str = "") -> str:
     """ケース別の生スコアをJSONで返す。難しいケース順。
 
@@ -660,6 +687,7 @@ def build_app() -> gr.Blocks:
         gr.api(decision_leverage, api_name="decision_leverage")
         gr.api(list_metric, api_name="list_metric")
         gr.api(case_scores, api_name="case_scores")
+        gr.api(archive_trial, api_name="archive_trial")
     return app
 
 
