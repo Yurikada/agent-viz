@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import gradio as gr
 
@@ -597,6 +598,12 @@ def build_app() -> gr.Blocks:
 
 
 def main():
+    # Gradioの起動メッセージは絵文字を含み、Windowsのcp932コンソール/パイプ配下では
+    # UnicodeEncodeErrorで起動前に落ちる（ランチャー経由の即死の原因）。
+    # 表示できない文字は置換して流す。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     port = int(os.environ.get("AGENTVIZ_PANEL_PORT", "7861"))
     build_app().launch(
         server_name="127.0.0.1", server_port=port,
