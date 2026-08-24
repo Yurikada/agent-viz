@@ -298,6 +298,30 @@ def decision_leverage(project: str, groups: str) -> str:
     }, ensure_ascii=False)
 
 
+def headroom(project: str, real: str, oracle: str, threshold: str = "") -> str:
+    """オラクル診断による改善余地（headroom）をJSONで返す。
+
+    「制約を緩める系」の案（scheduled sampling等）は、実装前にオラクル
+    （制約を外した診断走行）で上限を測るのが安い。この口はその読み取り用。
+    前提はpremisesとして毎回同梱される（オラクル自体は採用不可、など）。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        real: 実運用側の試行名
+        oracle: オラクル診断の試行名（意図的に制約を外した走行）
+        threshold: 採用ライン（例: CV→LB換算レート）。省略可
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    try:
+        th = float(threshold) if threshold.strip() else None
+        out = _report.headroom(records, real, oracle, threshold=th)
+    except ValueError as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    return json.dumps(out, ensure_ascii=False)
+
+
 def archive_trial(project: str, trial_name: str, archived: str = "true") -> str:
     """試行をアーカイブ（既定ビューから非表示）する。削除ではなく可逆。
 
@@ -688,6 +712,7 @@ def build_app() -> gr.Blocks:
         gr.api(list_metric, api_name="list_metric")
         gr.api(case_scores, api_name="case_scores")
         gr.api(archive_trial, api_name="archive_trial")
+        gr.api(headroom, api_name="headroom")
     return app
 
 

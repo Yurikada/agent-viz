@@ -401,6 +401,77 @@ def paired_diff_figure(records: list[TrialRecord], baseline: str, candidate: str
     return fig
 
 
+HEADROOM_PREMISES = [
+    "オラクルは意図的に制約を外した診断であり、それ自体は採用できない"
+    "（例: 窓内の実測ラグを与える=リークを含む）",
+    "headroomは当該介入系統の上限であり、実際の手法が到達できる保証はない",
+    "閾値（採用ライン）と比べて同桁未満なら、その系統への投資は原則見送る",
+]
+
+
+def headroom(records: list[TrialRecord], real: str, oracle: str,
+             threshold: float | None = None) -> dict:
+    """実運用試行とオラクル診断の差 = その介入系統の改善余地（上限）を返す。
+
+    scheduled samplingやunrolled学習のような「制約を緩める系」の案は、
+    実装する前にオラクル（制約を外した診断走行）で上限を測るのが安い。
+    store-salesでは再帰予測の露出バイアス上限をこの形で測り、
+    投資判断（閾値と同桁か）に使った。
+
+    threshold には採用ライン（例: CV→LB換算レート）を渡す。
+    headroom_mean / threshold が1桁未満なら系統ごと見送りの根拠になる。
+    """
+    d = paired_diff(records, real, oracle)
+    gain_mean = -d["mean"]      # 正 = オラクルが良い = 余地がある
+    out = {
+        "real": real,
+        "oracle": oracle,
+        "headroom_mean": gain_mean,
+        "headroom_median": -d["median"],
+        "per_case": {k: -v for k, v in d["diffs"].items()},
+        "oracle_wins": d["candidate_wins"],
+        "real_wins": d["baseline_wins"],
+        "n_cases": d["n_cases"],
+        "premises": list(HEADROOM_PREMISES),
+    }
+    if gain_mean <= 0:
+        out["warning"] = ("オラクルが実運用に勝っていない。オラクルの定義"
+                          "（何の制約を外したか）を疑うこと")
+    if threshold is not None:
+        out["threshold"] = float(threshold)
+        out["share_of_threshold"] = (gain_mean / threshold) if threshold else None
+    return out
+
+
+def headroom_figure(records: list[TrialRecord], real: str, oracle: str,
+                    threshold: float | None = None):
+    """ケース別headroomの横棒。閾値（採用ライン）の縦線と比べて読む。"""
+    h = headroom(records, real, oracle, threshold)
+    ordered = sorted(h["per_case"], key=lambda c: h["per_case"][c])
+    values = [h["per_case"][c] for c in ordered]
+    fig = go.Figure(
+        go.Bar(x=values, y=ordered, orientation="h",
+               marker=dict(color="#2F6B9A"),
+               hovertemplate="case=%{y}<br>headroom=%{x:.6g}<extra></extra>")
+    )
+    fig.add_vline(x=h["headroom_mean"],
+                  line=dict(dash="dash", width=1.2, color="#444"))
+    title = (f"改善余地（{real} → {oracle}）: mean {h['headroom_mean']:+.5g}")
+    if threshold is not None:
+        fig.add_vline(x=threshold, line=dict(dash="dot", width=1.5,
+                                             color="#C44E52"))
+        share = h.get("share_of_threshold")
+        if share is not None:
+            title += f" — 閾値{threshold:g}の{share:.0%}"
+    fig.update_layout(
+        height=max(300, 22 * len(ordered) + 140),
+        margin=dict(l=110, r=30, t=50, b=50),
+        xaxis_title="headroom（正=オラクルが良い。破線=平均、赤点線=採用閾値）",
+        title=dict(text=title, font=dict(size=12)),
+    )
+    return fig
+
+
 def decision_leverage(groups: dict) -> list:
     """決定ごとの「効き幅」を返す。groups: {決定名: [TrialRecord, ...]}
 
