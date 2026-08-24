@@ -1,0 +1,23 @@
+[project]
+name = "agentviz"
+version = "0.1.0"
+description = "Human <-> AI agent visual communication layer for ML experiments (Kaggle / AHC / trading)"
+requires-python = ">=3.10"
+dependencies = [
+    "mlflow>=3.0",
+    "plotly>=6.0",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
