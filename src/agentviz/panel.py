@@ -523,8 +523,10 @@ def build_app() -> gr.Blocks:
     with gr.Blocks(title="agentviz panel") as app:
         gr.Markdown("## agentviz — 試行台帳と層別フィードバック")
         with gr.Row():
+            # value=None を明示する。Gradioは未指定だと先頭選択肢を自動選択するが、
+            # その場合changeが一度も発火せず、依存する表示が空のまま残る。
             project = gr.Dropdown(
-                label="project", choices=list_projects(), scale=3
+                label="project", choices=list_projects(), value=None, scale=3
             )
             reload_btn = gr.Button("再読込", scale=1)
         trials_df = gr.Dataframe(
@@ -596,9 +598,11 @@ def build_app() -> gr.Blocks:
         dec_df = gr.Dataframe(headers=DECISION_HEADERS, interactive=False,
                               value=_decision_rows(), wrap=True)
         with gr.Row():
+            # value=None: 先頭の自動選択が残っていると、readyな決定が1件のとき
+            # 「選び直してもchangeが発火せず選択肢が出ない」状態になる
             dec_sel = gr.Dropdown(label="決定点（依存が解けたものだけ）",
-                                  choices=_decision_choices(), scale=3)
-            dec_opt = gr.Dropdown(label="選ぶ選択肢", choices=[], scale=2)
+                                  choices=_decision_choices(), value=None, scale=3)
+            dec_opt = gr.Dropdown(label="選ぶ選択肢", choices=[], value=None, scale=2)
         with gr.Row():
             dec_why = gr.Textbox(label="理由（必須）", scale=3)
             dec_ref = gr.Textbox(label="Vault参照", scale=1)
@@ -635,9 +639,11 @@ def build_app() -> gr.Blocks:
         dec_btn.click(_decide_ui, [dec_sel, dec_opt, dec_why, dec_ref],
                       [dec_msg, dec_df, dec_sel], api_name=False)
         reload_btn.click(
-            lambda p: (_decision_rows(), gr.update(choices=_decision_choices()),
+            lambda p: (_decision_rows(),
+                       gr.update(choices=_decision_choices(), value=None),
+                       gr.update(choices=[], value=None),
                        _leverage_plot(p)),
-            [project], [dec_df, dec_sel, leverage], api_name=False,
+            [project], [dec_df, dec_sel, dec_opt, leverage], api_name=False,
         )
 
         # エージェント向けMCPツール（UIには出ないAPIエンドポイント）
