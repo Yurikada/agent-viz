@@ -43,6 +43,7 @@ tr.best {{ background: #eaf6ea; }}
 {heatmap}
 {paired_section}
 {gap_section}
+{extra_sections}
 </body>
 </html>
 """
@@ -62,7 +63,23 @@ GAP_METRICS = ("lb_score", "oos_score")
 
 
 def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
-                 title: str = "agentviz report") -> str:
+                 title: str = "agentviz report",
+                 pairs: list[tuple[str, str]] | None = None,
+                 strata: dict | None = None,
+                 metric_views: list[dict] | None = None) -> str:
+    """試行系列の自己完結HTMLレポートを組む。
+
+    標準の節（台帳・推移・ヒートマップ・自動上位2試行差・汎化ギャップ）に加えて、
+    判断の骨格を呼び出し側が指定できる:
+
+    - pairs: [(baseline, candidate), ...] — 比較したいペアを明示する。
+      自動の上位2試行では「食い違うペア」「決定の対立軸」が出てこないことがある。
+    - strata: {層名: [case_id, ...]} — 層別平均。層の定義はドメイン知識なので
+      呼び出し側が持つ（例: House Prices の難fold3）。
+    - metric_views: [{"metric": 名前, "reference": 基準値, "reference_label": 説明,
+      "color_metric": 色に使うメトリクス, "title": 見出し}, ...] —
+      主要メトリクスに出ない値（CV外の副作用など）を extra_metrics から並べる。
+    """
     if not records:
         raise ValueError("no trial records")
     metric = records[0].primary_metric
@@ -74,6 +91,47 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
     parts_paired = _paired_section(records, hib)
     parts_gap = _gap_section(records, metric)
 
+    extras = []
+    for baseline, candidate in pairs or []:
+        d = paired_diff(records, baseline, candidate)
+        fig = paired_diff_figure(records, baseline, candidate)
+        verdict = (
+            f"{d['candidate']} の {d['candidate_wins']}勝 {d['baseline_wins']}敗 "
+            f"{d['ties']}分。"
+        )
+        if not d["agrees"]:
+            verdict += ("<strong>平均の符号とケース多数決が食い違っているため、"
+                        "順位を主張できない。</strong>")
+        extras.append(
+            f"<h2>指定ペアの差（{html.escape(baseline)} → "
+            f"{html.escape(candidate)}）</h2>"
+            f"<p class='note'>ケース単位の生の差。負なら候補が良い。{verdict}</p>"
+            + fig.to_html(full_html=False, include_plotlyjs=False)
+        )
+    if strata:
+        fig = strata_figure(records, strata)
+        if fig is not None:
+            extras.append(
+                "<h2>層別平均</h2>"
+                "<p class='note'>層ごとに順位が入れ替わっていないかを見る。"
+                "平均だけでは見えない層別の弱点はここに出る。</p>"
+                + fig.to_html(full_html=False, include_plotlyjs=False)
+            )
+    for view in metric_views or []:
+        fig = metric_bar_figure(
+            records, view["metric"],
+            reference=view.get("reference"),
+            reference_label=view.get("reference_label", ""),
+            color_metric=view.get("color_metric"),
+            title=view.get("title"),
+        )
+        extras.append(
+            f"<h2>{html.escape(view.get('title') or view['metric'])}</h2>"
+            "<p class='note'>主要メトリクスに含まれない値。CVに出ない副作用は"
+            "ここで並べる。</p>"
+            + fig.to_html(full_html=False, include_plotlyjs=False)
+        )
+
     page = _PAGE.format(
         title=html.escape(title),
         n=len(records),
@@ -83,6 +141,7 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
         heatmap=parts_heat,
         paired_section=parts_paired,
         gap_section=parts_gap,
+        extra_sections="".join(extras),
     )
     if out_path is not None:
         Path(out_path).write_text(page, encoding="utf-8")
@@ -334,6 +393,131 @@ def decision_leverage_figure(groups: dict):
         margin=dict(l=140, r=90, t=40, b=40),
         xaxis_title="主要メトリクスが動く幅（選択肢間の最大−最小）",
         title=dict(text="効き幅の大きい決定ほど先に決める", font=dict(size=12)),
+    )
+    return fig
+
+
+def strata_means(records: list[TrialRecord], strata: dict,
+                 rest_label: str = "その他") -> list[dict]:
+    """ケースを層に分けて、試行×層の平均を返す。strata: {層名: [case_id, ...]}
+
+    ヒートマップのケース内正規化では「この層では順位が入れ替わる」が読めない。
+    House PricesのE013（難fold3ではRidgeが最良、残り12ではElasticNetが最良）は
+    この層別平均で初めて言葉にできた。層の定義はドメイン知識なので呼び出し側が持つ。
+
+    どの層にも属さないケースは rest_label の層に自動でまとめる。
+    層は排他であること（同じケースを2層に入れると平均が二重計上されるため、エラー）。
+    どの試行のケースとも一致しない層は、typoの可能性が高いのでエラーにする。
+    """
+    assigned: dict[str, str] = {}
+    for name, case_ids in strata.items():
+        for cid in case_ids:
+            if cid in assigned:
+                raise ValueError(
+                    f"case {cid!r} is in both {assigned[cid]!r} and {name!r}"
+                )
+            assigned[cid] = name
+
+    all_cases = {c.case_id for r in records for c in r.cases}
+    for name, case_ids in strata.items():
+        if not all_cases & set(case_ids):
+            raise ValueError(f"stratum {name!r} matches no case in any record")
+
+    order = list(strata) + [rest_label]
+    out = []
+    for r in records:
+        buckets: dict[str, list[float]] = {}
+        for c in r.cases:
+            buckets.setdefault(assigned.get(c.case_id, rest_label), []).append(
+                float(c.score)
+            )
+        for name in order:
+            scores = buckets.get(name)
+            if scores:
+                out.append({
+                    "trial": r.trial_name,
+                    "stratum": name,
+                    "mean": sum(scores) / len(scores),
+                    "n_cases": len(scores),
+                })
+    return out
+
+
+def strata_figure(records: list[TrialRecord], strata: dict,
+                  rest_label: str = "その他"):
+    """層別平均をグループ横棒で並べる。層ごとの順位の食い違いを見るための図。"""
+    rows = strata_means(records, strata, rest_label)
+    if not rows:
+        return None
+    hib = records[0].higher_is_better
+    # 総合の良い試行を上に置く。plotlyの横棒は下から積むため、良い方を末尾へ。
+    names = [r.trial_name for r in
+             sorted(records, key=lambda r: r.primary_value, reverse=not hib)]
+    order = list(strata) + [rest_label]
+    fig = go.Figure([
+        go.Bar(
+            name=f"{s}（n={next(r['n_cases'] for r in rows if r['stratum'] == s)}）",
+            y=names, orientation="h",
+            x=[next((r["mean"] for r in rows
+                     if r["trial"] == n and r["stratum"] == s), None)
+               for n in names],
+            hovertemplate="%{y}<br>" + s + "=%{x:.6g}<extra></extra>",
+        )
+        for s in order
+        if any(r["stratum"] == s for r in rows)
+    ])
+    fig.update_layout(
+        barmode="group",
+        height=max(320, 26 * len(names) + 160),
+        margin=dict(l=140, r=20, t=40, b=40),
+        legend=dict(orientation="h", y=-0.12),
+        title=dict(text="層別平均（層ごとに順位が入れ替わっていないかを見る）",
+                   font=dict(size=12)),
+    )
+    return fig
+
+
+def metric_bar_figure(records: list[TrialRecord], metric: str,
+                      reference: float | None = None,
+                      reference_label: str = "",
+                      color_metric: str | None = None,
+                      title: str | None = None):
+    """任意メトリクスを試行横断の横棒で並べる。
+
+    主要メトリクス（CV平均）に出ない値のための図。House Pricesでは
+    「学習行を除外すると test Id=2550 の予測が倍増する」というCV外の副作用が
+    判断材料だったが、道具に載る場所が無かった。`TrialRecord.extra_metrics` に
+    入れた値をここで可視化する。reference は実売価などの基準線。
+    """
+    pts = [r for r in records if metric in r.metrics]
+    if not pts:
+        raise ValueError(f"no record has metric {metric!r}")
+    values = [float(r.metrics[metric]) for r in pts]
+    marker = dict(color="#2F6B9A")
+    if color_metric is not None:
+        colors = [float(r.metrics[color_metric]) if color_metric in r.metrics
+                  else None for r in pts]
+        marker = dict(color=colors, colorscale="RdBu_r",
+                      colorbar=dict(title=color_metric))
+    fig = go.Figure(
+        go.Bar(
+            x=values, y=[r.trial_name for r in pts], orientation="h",
+            marker=marker,
+            text=[f"{v:,.6g}" for v in values], textposition="outside",
+            hovertemplate="%{y}<br>" + metric + "=%{x:,.6g}<extra></extra>",
+        )
+    )
+    if reference is not None:
+        fig.add_vline(x=reference, line=dict(dash="dot", color="#687784"),
+                      annotation_text=reference_label or f"{reference:,.6g}")
+        # 基準線と最大棒の両方が収まるよう余白を取る
+        hi = max(values + [reference])
+        fig.update_xaxes(range=[min(0, min(values + [reference])), hi * 1.15])
+    fig.update_layout(
+        height=max(280, 26 * len(pts) + 140),
+        margin=dict(l=140, r=40, t=40, b=40),
+        xaxis_title=metric,
+        title=dict(text=title or metric, font=dict(size=12)),
     )
     return fig
 
