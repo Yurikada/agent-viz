@@ -41,9 +41,16 @@ tr.best {{ background: #eaf6ea; }}
 <h2>3. ケース別×試行別 相対スコア</h2>
 <p class="note">各ケース（seed / fold / 期間）内で最良を100とした相対値。列が薄い試行はそのケース群が弱点。</p>
 {heatmap}
+{paired_section}
 {gap_section}
 </body>
 </html>
+"""
+
+_PAIRED_SECTION = """<h2>4. 上位2試行の差（{a} → {b}）</h2>
+<p class="note">ヒートマップはケース内で正規化するため2試行の差が読めない。ここはケース単位の生の差。
+負なら候補が良い。{verdict}</p>
+{chart}
 """
 
 _GAP_SECTION = """<h2>4. 汎化ギャップ（{x} vs {y}）</h2>
@@ -64,6 +71,7 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
     parts_table = _run_table(records, metric, hib)
     parts_prog = _progression(records, metric)
     parts_heat = _case_heatmap(records, hib)
+    parts_paired = _paired_section(records, hib)
     parts_gap = _gap_section(records, metric)
 
     page = _PAGE.format(
@@ -73,6 +81,7 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
         table=parts_table,
         progression=parts_prog,
         heatmap=parts_heat,
+        paired_section=parts_paired,
         gap_section=parts_gap,
     )
     if out_path is not None:
@@ -119,6 +128,30 @@ def _progression(records: list[TrialRecord], metric: str) -> str:
     return fig.to_html(full_html=False, include_plotlyjs="inline")
 
 
+def _paired_section(records: list[TrialRecord], hib: bool) -> str:
+    """上位2試行を自動で対比する。順位表だけでは差の出どころが読めないため。"""
+    if len(records) < 2:
+        return ""
+    ranked = sorted(records, key=lambda r: r.primary_value, reverse=hib)
+    a, b = ranked[1], ranked[0]  # baseline=2位, candidate=1位
+    try:
+        fig = paired_diff_figure(records, a.trial_name, b.trial_name)
+        d = paired_diff(records, a.trial_name, b.trial_name)
+    except ValueError:
+        return ""
+    verdict = (
+        f"{d['candidate']} の {d['candidate_wins']}勝 {d['baseline_wins']}敗 "
+        f"{d['ties']}分。"
+    )
+    if not d["agrees"]:
+        verdict += "<strong>平均の符号とケース多数決が食い違っているため、順位を主張できない。</strong>"
+    return _PAIRED_SECTION.format(
+        a=html.escape(a.trial_name), b=html.escape(b.trial_name),
+        verdict=verdict,
+        chart=fig.to_html(full_html=False, include_plotlyjs=False),
+    )
+
+
 def _gap_section(records: list[TrialRecord], metric: str) -> str:
     """lb_score / oos_score を持つ試行が2つ以上あれば汎化ギャップ散布図を出す。"""
     gap_metric = next(
@@ -159,6 +192,150 @@ def _case_heatmap(records: list[TrialRecord], hib: bool) -> str:
     if fig is None:
         return "<p class='note'>ケース情報なし</p>"
     return fig.to_html(full_html=False, include_plotlyjs=False)
+
+
+def paired_diff(records: list[TrialRecord], baseline: str, candidate: str) -> dict:
+    """2試行をケース単位で引き算した結果を返す。
+
+    ヒートマップはケース内で正規化するため、特定の2試行の差は読み取れない。
+    しかし「BはAより良いのか、どのケースで効いているのか」は判断の中心にある。
+
+    平均と勝敗数の両方を返すのは、この2つが食い違うことがあるため。
+    今回のHouse Pricesでは、平均ではLassoが上なのに勝ったfoldは5/15しかない、
+    という状態が実際に起きた。平均だけを見ると順位を誤る。
+    """
+    by_name = {r.trial_name: r for r in records}
+    for name in (baseline, candidate):
+        if name not in by_name:
+            raise ValueError(f"unknown trial {name!r}; have {sorted(by_name)}")
+    a, b = by_name[baseline], by_name[candidate]
+    hib = a.higher_is_better
+
+    a_scores = {c.case_id: c.score for c in a.cases}
+    b_scores = {c.case_id: c.score for c in b.cases}
+    shared = sorted(set(a_scores) & set(b_scores))
+    if not shared:
+        raise ValueError("the two trials share no cases")
+
+    # 常に「候補が良ければ負」に符号を揃える。指標の向きを気にせず読めるようにする。
+    sign = -1.0 if hib else 1.0
+    diffs = {cid: sign * (b_scores[cid] - a_scores[cid]) for cid in shared}
+    values = list(diffs.values())
+    n = len(values)
+    eps = 1e-12
+    wins = sum(1 for v in values if v < -eps)
+    losses = sum(1 for v in values if v > eps)
+    ties = n - wins - losses
+    ordered = sorted(values)
+    median = (ordered[n // 2] if n % 2
+              else (ordered[n // 2 - 1] + ordered[n // 2]) / 2)
+    return {
+        "baseline": baseline,
+        "candidate": candidate,
+        "cases": shared,
+        "diffs": diffs,
+        "mean": sum(values) / n,
+        "median": median,
+        "candidate_wins": wins,
+        "baseline_wins": losses,
+        "ties": ties,
+        "n_cases": n,
+        # 平均の符号と多数決の向きが食い違うか。食い違うなら順位を主張できない。
+        "agrees": (sum(values) / n < 0) == (wins > losses),
+    }
+
+
+def paired_diff_figure(records: list[TrialRecord], baseline: str, candidate: str):
+    """paired_diff を発散配色の横棒で描く。負（候補が良い）が片側に揃う。"""
+    d = paired_diff(records, baseline, candidate)
+    ordered = sorted(d["cases"], key=lambda c: d["diffs"][c])
+    values = [d["diffs"][c] for c in ordered]
+    limit = max(abs(v) for v in values) or 1.0
+    fig = go.Figure(
+        go.Bar(
+            x=values, y=ordered, orientation="h",
+            marker=dict(color=values, colorscale="RdBu", cmid=0,
+                        cmin=-limit, cmax=limit,
+                        colorbar=dict(title="差")),
+            hovertemplate="case=%{y}<br>差=%{x:.6g}<extra></extra>",
+        )
+    )
+    fig.add_vline(x=d["mean"], line=dict(dash="dash", width=1, color="#444"))
+    fig.update_layout(
+        height=max(320, 20 * len(ordered) + 140),
+        margin=dict(l=90, r=20, t=40, b=40),
+        xaxis_title=f"{d['candidate']} − {d['baseline']}（負なら候補が良い）",
+        yaxis_title="case",
+        title=dict(
+            text=(f"平均 {d['mean']:+.6g} / 中央値 {d['median']:+.6g}"
+                  f" — 候補 {d['candidate_wins']}勝 {d['baseline_wins']}敗"
+                  f" {d['ties']}分"
+                  + ("" if d["agrees"] else "　⚠ 平均と多数決が逆")),
+            font=dict(size=12),
+        ),
+    )
+    return fig
+
+
+def decision_leverage(groups: dict) -> list:
+    """決定ごとの「効き幅」を返す。groups: {決定名: [TrialRecord, ...]}
+
+    ある決定の選択肢を取り替えたとき主要メトリクスがどれだけ動くか、を効き幅とする。
+    これを並べると「どの決定が一番効くか」が出る。
+
+    **前提が2つある。守られていないと値が意味を失う。**
+
+    1. 各グループの試行は、その決定以外の因子を固定していること。
+       House Pricesの初回登録では、外れ値の扱いの根拠試行が variant と model の
+       2方向に動いていたため、効き幅 0.007138 に model の寄与が混入した。
+       model を ElasticNet に固定すると 0.005246 が正しい値である。
+       混ざっている場合、返る値は上限であって効き幅そのものではない。
+    2. 選択肢はまだ生きているものだけであること。
+       落選済みを含めると決定の重要度を過大評価する。House Pricesでは
+       `LinearRegression`（既に落選）を含めるとモデル選択の効き幅が 0.001893 →
+       0.013474 になり、順位が入れ替わってしまう。
+    """
+    out = []
+    for name, records in groups.items():
+        if not records:
+            continue
+        values = [r.primary_value for r in records]
+        best_is_max = records[0].higher_is_better
+        best = max(values) if best_is_max else min(values)
+        out.append({
+            "decision": name,
+            "leverage": max(values) - min(values),
+            "best": best,
+            "n_options": len(values),
+            "options": [r.trial_name for r in records],
+        })
+    return sorted(out, key=lambda d: d["leverage"], reverse=True)
+
+
+def decision_leverage_figure(groups: dict):
+    """効き幅を横棒で並べる。上にあるものほど先に決めるべき決定。"""
+    rows = decision_leverage(groups)
+    if not rows:
+        return None
+    rows = list(reversed(rows))  # plotlyは下から積むので、最大を上に出す
+    fig = go.Figure(
+        go.Bar(
+            x=[r["leverage"] for r in rows],
+            y=[r["decision"] for r in rows],
+            orientation="h",
+            text=[f"{r['leverage']:.6g}（{r['n_options']}案）" for r in rows],
+            textposition="outside",
+            marker=dict(color="#2F6B9A"),
+            hovertemplate="%{y}<br>効き幅=%{x:.6g}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        height=max(240, 46 * len(rows) + 120),
+        margin=dict(l=140, r=90, t=40, b=40),
+        xaxis_title="主要メトリクスが動く幅（選択肢間の最大−最小）",
+        title=dict(text="効き幅の大きい決定ほど先に決める", font=dict(size=12)),
+    )
+    return fig
 
 
 def case_heatmap_figure(records: list[TrialRecord], hib: bool):

@@ -20,7 +20,11 @@ import gradio as gr
 from .decisions import DecisionError, DecisionStore
 from .feedback import PRIORITIES, FeedbackStore
 from .ledger import TrialLedger, list_projects
-from .report import case_heatmap_figure
+from .report import (
+    case_heatmap_figure,
+    decision_leverage_figure,
+    paired_diff_figure,
+)
 
 VIEW_LIMIT = 20
 
@@ -168,7 +172,8 @@ def decide(decision_id: str, chosen: str, rationale: str, vault_ref: str = "") -
 
 def _load_view(project: str):
     if not project:
-        return [], None, gr.update(choices=[]), gr.update(choices=[])
+        return ([], None, gr.update(choices=[]), gr.update(choices=[]),
+                gr.update(choices=[]), gr.update(choices=[]), None, None)
     ledger = TrialLedger(project)
     records = ledger.fetch_trials(limit=VIEW_LIMIT)
     rows = [
@@ -178,11 +183,20 @@ def _load_view(project: str):
     fig = case_heatmap_figure(records, records[0].higher_is_better) if records else None
     trial_names = [r.trial_name for r in records]
     case_ids = sorted({c.case_id for r in records for c in r.cases})
+    # 差の既定は上位2件。順位表だけでは差の出どころが読めないため最初から出す。
+    ranked = sorted(records, key=lambda r: r.primary_value,
+                    reverse=records[0].higher_is_better) if records else []
+    default_b = ranked[0].trial_name if ranked else None
+    default_a = ranked[1].trial_name if len(ranked) > 1 else None
     return (
         rows,
         fig,
         gr.update(choices=trial_names, value=[]),
         gr.update(choices=case_ids, value=[]),
+        gr.update(choices=trial_names, value=default_a),
+        gr.update(choices=trial_names, value=default_b),
+        _paired_plot(project, default_a, default_b),
+        _leverage_plot(project),
     )
 
 
@@ -235,6 +249,40 @@ def _decision_rows(project=None):
     return rows
 
 
+def _paired_plot(project, baseline, candidate):
+    """任意の2試行を対比する。レポートは上位2件を自動で選ぶが、
+    平均と多数決が食い違うペアはそこに出てこないことがある。"""
+    if not (project and baseline and candidate):
+        return None
+    if baseline == candidate:
+        return None
+    records = TrialLedger(project).fetch_trials()
+    try:
+        return paired_diff_figure(records, baseline, candidate)
+    except ValueError:
+        return None
+
+
+def _leverage_plot(project):
+    """決定点の evidence_trials を束ねて、決定ごとの効き幅を出す。
+
+    効き幅は**まだ生きている選択肢**の上で測るべきである。落選済みの選択肢を
+    含めると決定の重要度を過大評価する（House Pricesで実際に起きた）。
+    ここでは決定点に登録された選択肢だけを使う。
+    """
+    if not project:
+        return None
+    by_name = {r.trial_name: r for r in TrialLedger(project).fetch_trials()}
+    groups = {}
+    for d in _decisions.list(project):
+        picked = [by_name[t] for o in d.options for t in o.evidence_trials
+                  if t in by_name]
+        if len(picked) >= 2:
+            label = d.question if len(d.question) <= 28 else d.question[:27] + "…"
+            groups[f"{label} [{d.id}]"] = picked
+    return decision_leverage_figure(groups)
+
+
 def _decision_choices(project=None):
     return [f"{d.id}  {d.question}" for d in _decisions.ready(project or None)]
 
@@ -282,6 +330,27 @@ def build_app() -> gr.Blocks:
         )
         heatmap = gr.Plot(label="ケース別×試行別 相対スコア")
 
+        gr.Markdown(
+            "### 2試行の差\n"
+            "ヒートマップはケース内で正規化するため、特定の2試行の差は読み取れない。"
+            "ここはケース単位の生の差。**平均とケース多数決が食い違うことがある**ので両方出す。"
+        )
+        with gr.Row():
+            cmp_a = gr.Dropdown(label="基準", choices=[], scale=1)
+            cmp_b = gr.Dropdown(label="候補", choices=[], scale=1)
+        paired = gr.Plot(label="候補 − 基準（負なら候補が良い）")
+
+        gr.Markdown(
+            "### 決定の効き幅\n"
+            "選択肢を取り替えたとき主要メトリクスがどれだけ動くか。"
+            "**上にある決定ほど先に決める。** 決定点に登録された選択肢だけで測る"
+            "（落選済みを含めると重要度を過大評価するため）。\n\n"
+            "⚠ 各選択肢の根拠試行が**その決定以外の因子でも動いている**場合、"
+            "値は効き幅の上限であって効き幅そのものではない。"
+            "1決定=1因子になるよう根拠試行を選ぶこと。"
+        )
+        leverage = gr.Plot(label="決定ごとの効き幅")
+
         gr.Markdown("### 層別フィードバックを投函")
         with gr.Row():
             sel_trials = gr.Dropdown(label="対象試行（複数可）", choices=[],
@@ -324,7 +393,8 @@ def build_app() -> gr.Blocks:
         dec_msg = gr.Markdown()
 
         # UI内部コールバックはMCPツールとして露出させない (api_name=False)
-        view_outputs = [trials_df, heatmap, sel_trials, sel_cases]
+        view_outputs = [trials_df, heatmap, sel_trials, sel_cases,
+                        cmp_a, cmp_b, paired, leverage]
         # change はブラウザ環境によって発火しないことがあるため select も併用する
         project.change(_load_view, [project], view_outputs, api_name=False)
         project.select(_load_view, [project], view_outputs, api_name=False)
@@ -339,6 +409,12 @@ def build_app() -> gr.Blocks:
         res_btn.click(_resolve_ui, [res_id, res_note], [submit_msg, fb_df],
                       api_name=False)
 
+        for widget in (cmp_a, cmp_b):
+            widget.change(_paired_plot, [project, cmp_a, cmp_b], [paired],
+                          api_name=False)
+            widget.select(_paired_plot, [project, cmp_a, cmp_b], [paired],
+                          api_name=False)
+
         # 決定点。change/select 併用は上と同じ理由（合成クリックで change が
         # 発火しない環境があるため）。
         dec_sel.change(_option_choices, [dec_sel], [dec_opt], api_name=False)
@@ -346,8 +422,9 @@ def build_app() -> gr.Blocks:
         dec_btn.click(_decide_ui, [dec_sel, dec_opt, dec_why, dec_ref],
                       [dec_msg, dec_df, dec_sel], api_name=False)
         reload_btn.click(
-            lambda: (_decision_rows(), gr.update(choices=_decision_choices())),
-            None, [dec_df, dec_sel], api_name=False,
+            lambda p: (_decision_rows(), gr.update(choices=_decision_choices()),
+                       _leverage_plot(p)),
+            [project], [dec_df, dec_sel, leverage], api_name=False,
         )
 
         # エージェント向けMCPツール（UIには出ないAPIエンドポイント）
