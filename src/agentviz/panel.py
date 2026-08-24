@@ -425,7 +425,9 @@ def _load_view(project: str):
     if not project:
         return ([], None, None, gr.update(value=None), gr.update(choices=[]),
                 gr.update(choices=[]), gr.update(choices=[]),
-                gr.update(choices=[]), None, None)
+                gr.update(choices=[]), None, None,
+                gr.update(choices=[], value=None), gr.update(choices=[], value=None),
+                None)
     ledger = TrialLedger(project)
     records = ledger.fetch_trials(limit=VIEW_LIMIT)
     rows = [
@@ -451,6 +453,9 @@ def _load_view(project: str):
         gr.update(choices=trial_names, value=default_b),
         _paired_plot(project, default_a, default_b),
         _leverage_plot(project),
+        gr.update(choices=trial_names, value=None),
+        gr.update(choices=trial_names, value=None),
+        None,
     )
 
 
@@ -501,6 +506,17 @@ def _decision_rows(project=None):
             d.chosen or "-", d.rationale or "-", d.vault_ref or "-",
         ])
     return rows
+
+
+def _headroom_plot(project, real, oracle, threshold):
+    if not (project and real and oracle) or real == oracle:
+        return None
+    records = TrialLedger(project).fetch_trials()
+    try:
+        th = float(threshold) if str(threshold).strip() else None
+        return _report.headroom_figure(records, real, oracle, threshold=th)
+    except ValueError:
+        return None
 
 
 def _paired_plot(project, baseline, candidate):
@@ -617,6 +633,19 @@ def build_app() -> gr.Blocks:
         )
         leverage = gr.Plot(label="決定ごとの効き幅")
 
+        gr.Markdown(
+            "### オラクル診断（改善余地）\n"
+            "「制約を緩める系」の案は実装前にオラクル（制約を外した診断走行）で上限を測る。"
+            "**オラクル自体は採用不可**（意図的にリークを含む）。棒=ケース別の余地、"
+            "破線=平均、赤点線=採用閾値。閾値と同桁未満なら系統ごと見送りが原則。"
+        )
+        with gr.Row():
+            hr_real = gr.Dropdown(label="実運用側", choices=[], value=None, scale=2)
+            hr_oracle = gr.Dropdown(label="オラクル側（診断走行）", choices=[],
+                                    value=None, scale=2)
+            hr_threshold = gr.Textbox(label="採用閾値（例: 0.027）", value="", scale=1)
+        hr_plot = gr.Plot(label="改善余地（headroom）")
+
         gr.Markdown("### 層別フィードバックを投函")
         with gr.Row():
             sel_trials = gr.Dropdown(label="対象試行（複数可）", choices=[],
@@ -662,7 +691,8 @@ def build_app() -> gr.Blocks:
 
         # UI内部コールバックはMCPツールとして露出させない (api_name=False)
         view_outputs = [trials_df, heatmap, case_plot, case_df, sel_trials,
-                        sel_cases, cmp_a, cmp_b, paired, leverage]
+                        sel_cases, cmp_a, cmp_b, paired, leverage,
+                        hr_real, hr_oracle, hr_plot]
         # change はブラウザ環境によって発火しないことがあるため select も併用する
         project.change(_load_view, [project], view_outputs, api_name=False)
         project.select(_load_view, [project], view_outputs, api_name=False)
@@ -682,6 +712,15 @@ def build_app() -> gr.Blocks:
                           api_name=False)
             widget.select(_paired_plot, [project, cmp_a, cmp_b], [paired],
                           api_name=False)
+
+        for widget in (hr_real, hr_oracle, hr_threshold):
+            widget.change(_headroom_plot,
+                          [project, hr_real, hr_oracle, hr_threshold],
+                          [hr_plot], api_name=False)
+            if widget is not hr_threshold:
+                widget.select(_headroom_plot,
+                              [project, hr_real, hr_oracle, hr_threshold],
+                              [hr_plot], api_name=False)
 
         # 決定点。change/select 併用は上と同じ理由（合成クリックで change が
         # 発火しない環境があるため）。
