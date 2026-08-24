@@ -21,14 +21,19 @@ _PAGE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <title>{title}</title>
 <style>
-body {{ font-family: "Segoe UI", "Yu Gothic UI", sans-serif; margin: 1.5rem; color: #222; }}
+:root {{ --bg:#fff; --fg:#222; --muted:#666; --border:#ccc; --th-bg:#f2f2f2; --best-bg:#eaf6ea; }}
+@media(prefers-color-scheme:dark) {{
+  :root {{ --bg:#14141a; --fg:#d8dce4; --muted:#9aa0b0; --border:#3a3f55; --th-bg:#23232f; --best-bg:#1e3524; }}
+}}
+body {{ font-family: "Segoe UI", "Yu Gothic UI", sans-serif; margin: 1.5rem;
+       background: var(--bg); color: var(--fg); }}
 h1 {{ font-size: 1.4rem; }} h2 {{ font-size: 1.1rem; margin-top: 2rem; }}
 table {{ border-collapse: collapse; font-size: 0.85rem; }}
-th, td {{ border: 1px solid #ccc; padding: 4px 10px; text-align: left; }}
-th {{ background: #f2f2f2; }}
+th, td {{ border: 1px solid var(--border); padding: 4px 10px; text-align: left; }}
+th {{ background: var(--th-bg); }}
 td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
-tr.best {{ background: #eaf6ea; }}
-.note {{ color: #666; font-size: 0.8rem; }}
+tr.best {{ background: var(--best-bg); }}
+.note {{ color: var(--muted); font-size: 0.8rem; }}
 </style>
 </head>
 <body>
@@ -44,9 +49,53 @@ tr.best {{ background: #eaf6ea; }}
 {paired_section}
 {gap_section}
 {extra_sections}
+{theme_script}
 </body>
 </html>
 """
+
+# Plotlyの図はレイアウト色が焼き込まれるため、CSSだけではダーク化できない。
+# 描画済みの全図へ relayout でテーマ色を当て、OSのテーマ変更にも追随する。
+# データ由来の色（RdYlGn / RdBu / 棒のマーカー色）は意味を持つので触らない。
+_THEME_SCRIPT = """<script>
+(function agentvizApplyTheme() {
+  var mq = window.matchMedia("(prefers-color-scheme: dark)");
+  var savedShapes = new WeakMap();  // gd -> 各shapeの元のline色（ライト復帰用）
+  function apply(dark) {
+    if (!window.Plotly) return;
+    document.querySelectorAll(".plotly-graph-div").forEach(function (gd) {
+      if (!gd._fullLayout) return;
+      var layout = gd.layout || {};
+      if (!savedShapes.has(gd)) {
+        savedShapes.set(gd, (layout.shapes || []).map(function (s) {
+          return s.line && s.line.color;
+        }));
+      }
+      var up = {
+        paper_bgcolor: "rgba(0,0,0,0)",
+        plot_bgcolor: dark ? "#1e222c" : "#e5ecf6",
+        "font.color": dark ? "#d8dce4" : "#2a3f5f",
+      };
+      Object.keys(layout).forEach(function (k) {
+        if (/^[xy]axis\\d*$/.test(k)) {
+          up[k + ".gridcolor"] = dark ? "#32323f" : "#ffffff";
+          up[k + ".zerolinecolor"] = dark ? "#4a4a5a" : "#ffffff";
+        }
+      });
+      (layout.shapes || []).forEach(function (s, i) {
+        var orig = savedShapes.get(gd)[i];
+        up["shapes[" + i + "].line.color"] = dark ? "#9aa4ad" : (orig || "#444");
+      });
+      Plotly.relayout(gd, up);
+    });
+  }
+  function run() { apply(mq.matches); }
+  run();  // 本スクリプトは全図の後にあり、埋め込みのnewPlotは同期実行済み
+  if (document.readyState !== "complete") { window.addEventListener("load", run); }
+  if (mq.addEventListener) { mq.addEventListener("change", run); }
+  else if (mq.addListener) { mq.addListener(run); }
+})();
+</script>"""
 
 _PAIRED_SECTION = """<h2>4. 上位2試行の差（{a} → {b}）</h2>
 <p class="note">ヒートマップはケース内で正規化するため2試行の差が読めない。ここはケース単位の生の差。
@@ -142,6 +191,7 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
         paired_section=parts_paired,
         gap_section=parts_gap,
         extra_sections="".join(extras),
+        theme_script=_THEME_SCRIPT,
     )
     if out_path is not None:
         Path(out_path).write_text(page, encoding="utf-8")

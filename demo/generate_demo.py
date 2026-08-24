@@ -7,6 +7,7 @@
     demo/out/report.html をブラウザで開く
 """
 
+import argparse
 import random
 from pathlib import Path
 
@@ -26,11 +27,16 @@ SEEDS = [f"seed_{i:04d}" for i in range(30)]
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--no-log", action="store_true",
+                        help="台帳へ記録せずレポートだけ作る（再logは重複runを作るため）")
+    args = parser.parse_args()
+
     rng = random.Random(42)
     out_dir = Path(__file__).parent / "out"
     out_dir.mkdir(exist_ok=True)
 
-    ledger = TrialLedger("ahc-demo")
+    ledger = None if args.no_log else TrialLedger("ahc-demo")
     base = {s: rng.uniform(800, 1600) * (1 + i % 5) for i, s in enumerate(SEEDS)}
 
     records = []
@@ -59,14 +65,16 @@ def main():
             tags=["demo"],
         )
         records.append(rec)
-        report = build_report(records, title="ahc-demo progress")
-        run_id = ledger.log_trial(rec, report_html=report)
-        print(f"logged {name}: total={total:,.0f} run_id={run_id}")
+        if ledger is not None:
+            report = build_report(records, title="ahc-demo progress")
+            run_id = ledger.log_trial(rec, report_html=report)
+            print(f"logged {name}: total={total:,.0f} run_id={run_id}")
 
     out = out_dir / "report.html"
     build_report(records, out, title="ahc-demo progress")
     print(f"report -> {out}")
-    print(f"tracking -> {ledger.tracking_uri}")
+    if ledger is not None:
+        print(f"tracking -> {ledger.tracking_uri}")
 
 
 if __name__ == "__main__":
