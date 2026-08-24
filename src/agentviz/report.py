@@ -531,13 +531,16 @@ def strata_figure(records: list[TrialRecord], strata: dict,
         for s in order
         if any(r["stratum"] == s for r in rows)
     ])
+    # 凡例は上・外側（下置きは折返し時にプロット下部を侵食する）
+    legend_rows = max(1, (len(fig.data) + 2) // 3)
     fig.update_layout(
         barmode="group",
-        height=max(320, 26 * len(names) + 160),
-        margin=dict(l=140, r=20, t=40, b=40),
-        legend=dict(orientation="h", y=-0.12),
+        height=max(320, 26 * len(names) + 130 + 26 * legend_rows),
+        margin=dict(l=140, r=20, t=46 + 26 * legend_rows, b=40),
+        legend=dict(orientation="h", yanchor="bottom", y=1.01,
+                    xanchor="left", x=0),
         title=dict(text="層別平均（層ごとに順位が入れ替わっていないかを見る）",
-                   font=dict(size=12)),
+                   font=dict(size=12), yanchor="top", y=0.995),
     )
     return fig
 
@@ -662,18 +665,21 @@ def case_detail_figure(records: list[TrialRecord]):
 
     all_vals = [v for r in rows for v in r["scores"].values() if v is not None]
     use_log = min(all_vals) > 0 and max(all_vals) / min(all_vals) > 10
-    title = "ケース別 生スコア（難しいケースが上）"
+    xaxis_title = records[0].primary_metric + "（ケースの生スコア）"
     if use_log:
         fig.update_xaxes(type="log")
-        title += " — 対数軸（試行間で桁が違うため）"
+        xaxis_title += " — 対数軸（試行間で桁が違うため）"
     fig.update_yaxes(categoryorder="array",
                      categoryarray=list(reversed(cases)))
+    # 凡例はプロット領域の上・外側に置く。下置きだと折返し時に
+    # プロット下部の行と軸タイトルを侵食する（パネルで実際に起きた）。
+    legend_rows = max(1, (len(names) + 2) // 3)
     fig.update_layout(
-        height=max(320, 24 * len(cases) + 160),
-        margin=dict(l=110, r=20, t=40, b=40),
-        xaxis_title=records[0].primary_metric + "（ケースの生スコア）",
-        legend=dict(orientation="h", y=-0.15),
-        title=dict(text=title, font=dict(size=12)),
+        height=max(320, 24 * len(cases) + 130 + 26 * legend_rows),
+        margin=dict(l=110, r=20, t=20 + 26 * legend_rows, b=50),
+        xaxis_title=xaxis_title,
+        legend=dict(orientation="h", yanchor="bottom", y=1.01,
+                    xanchor="left", x=0),
     )
     return fig
 

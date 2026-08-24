@@ -85,7 +85,14 @@ class TestCaseDetailTable:
         z = rec("zero-like", [("f1", 4.4), ("f2", 4.5)])
         fig = case_detail_figure([a, z])
         assert fig.layout.xaxis.type == "log"
-        assert "対数軸" in fig.layout.title.text
+        assert "対数軸" in fig.layout.xaxis.title.text
+
+    def test_legend_sits_above_plot_area(self):
+        # 下置き凡例は折返し時にプロット下部の行と軸を侵食する（パネルで実際に起きた）
+        recs = [rec(f"t{i}", [("f1", 0.1 + i * 0.01), ("f2", 0.2)]) for i in range(5)]
+        fig = case_detail_figure(recs)
+        assert fig.layout.legend.y >= 1.0
+        assert fig.layout.legend.yanchor == "bottom"
 
     def test_figure_none_without_cases(self):
         assert case_detail_figure([rec("a", [])]) is None
