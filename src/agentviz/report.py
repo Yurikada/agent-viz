@@ -155,9 +155,17 @@ def _gap_section(records: list[TrialRecord], metric: str) -> str:
 
 
 def _case_heatmap(records: list[TrialRecord], hib: bool) -> str:
+    fig = case_heatmap_figure(records, hib)
+    if fig is None:
+        return "<p class='note'>ケース情報なし</p>"
+    return fig.to_html(full_html=False, include_plotlyjs=False)
+
+
+def case_heatmap_figure(records: list[TrialRecord], hib: bool):
+    """ケース別×試行別 相対スコアのFigure。レポートとパネルで共用。"""
     case_ids = sorted({c.case_id for r in records for c in r.cases})
     if not case_ids:
-        return "<p class='note'>ケース情報なし</p>"
+        return None
     raw = {
         cid: {r.trial_name: None for r in records} for cid in case_ids
     }
@@ -194,4 +202,4 @@ def _case_heatmap(records: list[TrialRecord], hib: bool) -> str:
         margin=dict(l=60, r=20, t=10, b=40),
         xaxis_title="trial", yaxis_title="case",
     )
-    return fig.to_html(full_html=False, include_plotlyjs=False)
+    return fig

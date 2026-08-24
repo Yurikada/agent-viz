@@ -85,13 +85,21 @@ class TrialLedger:
                 mlflow.log_artifact(str(ap))
             return run.info.run_id
 
-    def fetch_trials(self) -> list[TrialRecord]:
-        """この実験の全試行を古い順に返す。"""
+    def fetch_trials(self, limit: int | None = None) -> list[TrialRecord]:
+        """この実験の試行を古い順に返す。limit指定時は直近limit件。"""
+        kwargs = {}
+        order = "ASC"
+        if limit is not None:
+            order = "DESC"
+            kwargs["max_results"] = limit
         runs = mlflow.search_runs(
             experiment_ids=[self._experiment_id],
-            order_by=["attributes.start_time ASC"],
+            order_by=[f"attributes.start_time {order}"],
             output_format="list",
+            **kwargs,
         )
+        if limit is not None:
+            runs = list(reversed(runs))
         records = []
         client = mlflow.MlflowClient(tracking_uri=self.tracking_uri)
         for run in runs:
@@ -102,6 +110,19 @@ class TrialLedger:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             records.append(TrialRecord.from_dict(data))
         return records
+
+
+def list_projects(store_dir: str | Path | None = None) -> list[str]:
+    """共有ストアに存在するプロジェクト（=MLflow実験）名の一覧。"""
+    store = Path(store_dir) if store_dir else DEFAULT_STORE
+    db = store / "mlflow.db"
+    if not db.exists():
+        return []
+    uri = "sqlite:///" + db.resolve().as_posix()
+    client = mlflow.MlflowClient(tracking_uri=uri)
+    return sorted(
+        e.name for e in client.search_experiments() if e.name != "Default"
+    )
 
 
 def _clip(v, limit: int = 500):

@@ -44,8 +44,28 @@
 
 実データ確認済み: `AtCoder\ahc\ahc069\experiments.jsonl`（1191行）から1133試行を取込、1130試行でper-seedケース解決（examples/ingest_ahc069.py）。
 
+## Phase 2（実装済み）— 双方向化
+
+- `agentviz.feedback` — 層別フィードバックの正本ストア（追記専用JSONL、`store/feedback.jsonl`）。add / list / resolve
+- `agentviz.panel` — Gradioパネル兼MCPサーバー。人間は試行台帳・ヒートマップを見て層別指摘（対象試行・対象ケース・指示・優先度）を投函し、エージェントはMCPツールで読んで対応し `resolve_feedback` で閉じる
+
+```powershell
+# パネル起動（http://127.0.0.1:7861、ポートは AGENTVIZ_PANEL_PORT で変更）
+.venv\Scripts\python.exe -m agentviz.panel
+```
+
+エージェント向けMCPツール: `list_trials` / `list_feedback` / `resolve_feedback` / `add_feedback`
+
+```powershell
+# Claude Code への登録（パネル起動中に）
+claude mcp add --transport http agentviz http://127.0.0.1:7861/gradio_api/mcp/
+```
+
+MCPを使わない場合も `gradio_client` または `agentviz.feedback.FeedbackStore` で直接読み書きできる。
+UIのドロップダウン選択が反映されない環境では「再読込」ボタンが確実なフォールバック。
+
 ## ロードマップ
 
-- Phase 2: 双方向化（Gradio `mcp_server=True` or MCP Apps で人間の層別指摘をエージェントへ返す）
 - pahcer形式アダプタ（実物の出力が手に入ったときに追加。現状ローカルに実物なしのため未実装）
 - レポートのサイズ最適化（Plotly同梱で約4.7MB/枚）
+- 実運用初適用（次のAHC/Kaggle/Trade再開時に台帳＋パネル運用を実戦投入）
