@@ -20,6 +20,7 @@ import gradio as gr
 from .decisions import DecisionError, DecisionStore
 from .feedback import PRIORITIES, FeedbackStore
 from .ledger import TrialLedger, list_projects
+from . import report as _report
 from .report import (
     case_heatmap_figure,
     decision_leverage_figure,
@@ -166,6 +167,123 @@ def decide(decision_id: str, chosen: str, rationale: str, vault_ref: str = "") -
     except (DecisionError, KeyError) as e:
         return json.dumps({"error": str(e)}, ensure_ascii=False)
     return json.dumps(d.to_dict(), ensure_ascii=False)
+
+
+def _project_records(project: str):
+    """プロジェクトの全試行を返す。未知のプロジェクトはエラー辞書を返す。"""
+    if project not in list_projects():
+        return None, {"error": f"unknown project {project!r}",
+                      "projects": list_projects()}
+    return TrialLedger(project).fetch_trials(), None
+
+
+def compare_trials(project: str, baseline: str, candidate: str) -> str:
+    """2試行をケース単位で引き算した判断ビューをJSONで返す。
+
+    図の下にあるデータそのもの（平均・中央値・勝敗・ケース別差）を返す。
+    平均の符号とケース多数決が食い違う場合 agrees=false になり、
+    その場合は順位を主張できない。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        baseline: 基準側の試行名
+        candidate: 候補側の試行名（負の差は候補が良い）
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    try:
+        d = _report.paired_diff(records, baseline, candidate)
+    except ValueError as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    return json.dumps(d, ensure_ascii=False)
+
+
+def strata_means(project: str, strata: str, rest_label: str = "その他") -> str:
+    """ケースを層に分けた試行×層の平均をJSONで返す。
+
+    平均だけでは見えない「この層では順位が入れ替わる」を出すためのビュー。
+    層の定義（どのケースが難しいか）はドメイン知識なので呼び出し側が渡す。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        strata: JSONオブジェクト {層名: [case_id, ...]}。層は排他であること。
+            どの層にも属さないケースは rest_label の層に自動でまとまる
+        rest_label: 未指定ケースをまとめる層の名前
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    try:
+        parsed = json.loads(strata)
+        rows = _report.strata_means(records, parsed, rest_label=rest_label)
+    except (json.JSONDecodeError, ValueError, TypeError, AttributeError) as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    return json.dumps(rows, ensure_ascii=False)
+
+
+def decision_leverage(project: str, groups: str) -> str:
+    """決定ごとの効き幅（選択肢間で主要メトリクスが動く幅）をJSONで返す。
+
+    値が意味を持つ前提が2つある（結果の premises にも同じ文を返す）:
+    (1) 各グループの試行はその決定以外の因子を固定していること。
+    (2) 選択肢はまだ生きているものだけであること。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        groups: JSONオブジェクト {決定名: [試行名, ...]}
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    by_name = {r.trial_name: r for r in records}
+    try:
+        parsed = json.loads(groups)
+        grouped = {}
+        for name, trial_names in parsed.items():
+            missing = [t for t in trial_names if t not in by_name]
+            if missing:
+                return json.dumps(
+                    {"error": f"unknown trials {missing}",
+                     "trials": sorted(by_name)}, ensure_ascii=False)
+            grouped[name] = [by_name[t] for t in trial_names]
+        rows = _report.decision_leverage(grouped)
+    except (json.JSONDecodeError, ValueError, TypeError, AttributeError) as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    return json.dumps({
+        "premises": [
+            "各グループの試行は、その決定以外の因子を固定していること"
+            "（混ざっている場合、値は上限であって効き幅ではない）",
+            "選択肢はまだ生きているものだけであること"
+            "（落選済みを含めると決定の重要度を過大評価する）",
+        ],
+        "leverage": rows,
+    }, ensure_ascii=False)
+
+
+def list_metric(project: str, metric: str) -> str:
+    """任意メトリクスの試行横断の値をJSONで返す。
+
+    主要メトリクス（CV平均）に出ない値のための口。extra_metrics に入れた
+    CV外の副作用（例: House Prices の test Id=2550 予測）をエージェントが
+    そのまま読める。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        metric: メトリクス名。持たない試行は結果に出ない
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    rows = [
+        {"trial_name": r.trial_name, metric: float(r.metrics[metric])}
+        for r in records if metric in r.metrics
+    ]
+    if not rows:
+        known = sorted({m for r in records for m in r.metrics})
+        return json.dumps({"error": f"no record has metric {metric!r}",
+                           "metrics": known}, ensure_ascii=False)
+    return json.dumps(rows, ensure_ascii=False)
 
 
 # ---------- 人間向けUI ----------
@@ -435,6 +553,10 @@ def build_app() -> gr.Blocks:
         gr.api(list_decisions, api_name="list_decisions")
         gr.api(propose_decision, api_name="propose_decision")
         gr.api(decide, api_name="decide")
+        gr.api(compare_trials, api_name="compare_trials")
+        gr.api(strata_means, api_name="strata_means")
+        gr.api(decision_leverage, api_name="decision_leverage")
+        gr.api(list_metric, api_name="list_metric")
     return app
 
 
