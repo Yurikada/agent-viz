@@ -41,9 +41,17 @@ tr.best {{ background: #eaf6ea; }}
 <h2>3. ケース別×試行別 相対スコア</h2>
 <p class="note">各ケース（seed / fold / 期間）内で最良を100とした相対値。列が薄い試行はそのケース群が弱点。</p>
 {heatmap}
+{gap_section}
 </body>
 </html>
 """
+
+_GAP_SECTION = """<h2>4. 汎化ギャップ（{x} vs {y}）</h2>
+<p class="note">対角から下に外れる試行はローカル評価が本番へ汎化していない。</p>
+{scatter}
+"""
+
+GAP_METRICS = ("lb_score", "oos_score")
 
 
 def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
@@ -56,6 +64,7 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
     parts_table = _run_table(records, metric, hib)
     parts_prog = _progression(records, metric)
     parts_heat = _case_heatmap(records, hib)
+    parts_gap = _gap_section(records, metric)
 
     page = _PAGE.format(
         title=html.escape(title),
@@ -64,6 +73,7 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
         table=parts_table,
         progression=parts_prog,
         heatmap=parts_heat,
+        gap_section=parts_gap,
     )
     if out_path is not None:
         Path(out_path).write_text(page, encoding="utf-8")
@@ -107,6 +117,41 @@ def _progression(records: list[TrialRecord], metric: str) -> str:
         xaxis_title="trial", yaxis_title=metric,
     )
     return fig.to_html(full_html=False, include_plotlyjs="inline")
+
+
+def _gap_section(records: list[TrialRecord], metric: str) -> str:
+    """lb_score / oos_score を持つ試行が2つ以上あれば汎化ギャップ散布図を出す。"""
+    gap_metric = next(
+        (g for g in GAP_METRICS if sum(g in r.metrics for r in records) >= 2), None
+    )
+    if gap_metric is None:
+        return ""
+    pts = [r for r in records if gap_metric in r.metrics]
+    fig = go.Figure(
+        go.Scatter(
+            x=[r.primary_value for r in pts],
+            y=[float(r.metrics[gap_metric]) for r in pts],
+            mode="markers+text",
+            text=[r.trial_name for r in pts],
+            textposition="top center",
+            hovertemplate=metric + "=%{x:,.6g}<br>" + gap_metric
+            + "=%{y:,.6g}<br>%{text}<extra></extra>",
+        )
+    )
+    lo = min(min(fig.data[0].x), min(fig.data[0].y))
+    hi = max(max(fig.data[0].x), max(fig.data[0].y))
+    fig.add_shape(
+        type="line", x0=lo, y0=lo, x1=hi, y1=hi,
+        line=dict(dash="dot", width=1, color="#888"),
+    )
+    fig.update_layout(
+        height=420, margin=dict(l=50, r=20, t=10, b=40),
+        xaxis_title=metric, yaxis_title=gap_metric,
+    )
+    scatter = fig.to_html(full_html=False, include_plotlyjs=False)
+    return _GAP_SECTION.format(
+        x=html.escape(metric), y=html.escape(gap_metric), scatter=scatter
+    )
 
 
 def _case_heatmap(records: list[TrialRecord], hib: bool) -> str:

@@ -34,7 +34,18 @@
 
 既定ストアは `%AGENTVIZ_STORE%`、未設定なら `~\dev\Projects\agent-viz\store`。
 
+## Phase 1（実装済み）
+
+- `agentviz.adapters.ahc` — 自前AHCランナー実測形式の取込。`from_results_json`（results/*.json）と `from_experiments_jsonl`（1行=1実験。壊れた行はエラーとして返して続行、metrics空の行はper-seed結果から再計算して救済、別端末の絶対パスは `results_dir` でファイル名解決）
+- `agentviz.adapters.kaggle` — `from_cv(fold_scores, lb_score=...)`。ケース=fold、LBは `lb_score` メトリクス
+- `agentviz.adapters.trade` — `from_walkforward(windows, ...)`。ケース=ウォークフォワード窓。OOSは `oos_score` メトリクス、ティアシートHTMLは `log_trial(artifact_paths=...)` で添付
+- `agentviz.report` — 汎化ギャップ散布図を追加（`lb_score` / `oos_score` を持つ試行が2つ以上で自動表示。CV vs LB＝IS vs OOSを同型に扱う）
+- `agentviz.replay` — `build_replay(frames, infos, events)`。ahc069自作リプレイの骨格（シークバー・再生・コマ送り・←→キー・イベントクリックジャンプ）をドメイン非依存に一般化した自己完結HTML
+
+実データ確認済み: `AtCoder\ahc\ahc069\experiments.jsonl`（1191行）から1133試行を取込、1130試行でper-seedケース解決（examples/ingest_ahc069.py）。
+
 ## ロードマップ
 
-- Phase 1: ドメインアダプタ（pahcer JSON 取込 / Kaggle CV-LB 台帳 / バックテスト出力）
 - Phase 2: 双方向化（Gradio `mcp_server=True` or MCP Apps で人間の層別指摘をエージェントへ返す）
+- pahcer形式アダプタ（実物の出力が手に入ったときに追加。現状ローカルに実物なしのため未実装）
+- レポートのサイズ最適化（Plotly同梱で約4.7MB/枚）
