@@ -37,6 +37,46 @@ class TestPairedDiff:
         assert d["candidate_wins"] == 1
         assert d["baseline_wins"] == 1
 
+    def test_cases_limits_the_aggregate_and_names_what_it_dropped(self):
+        """集計を部分集合へ限れる。外したケースは必ず名前で返る。
+
+        黙って落とすと「全ケースを見た」と読めてしまい、順位の主張として
+        不正確になる。RSNAでは勾配の来ていない3ラベルの差がノイズなのに
+        12ラベルの平均を薄めていた。
+        """
+        a = rec("A", {"c1": 0.20, "c2": 0.10, "noise": 0.90})
+        b = rec("B", {"c1": 0.15, "c2": 0.05, "noise": 0.10})
+        full = paired_diff([a, b], "A", "B")
+        sub = paired_diff([a, b], "A", "B", ["c1", "c2"])
+        assert full["n_cases"] == 3 and full["excluded_cases"] == []
+        assert sub["n_cases"] == 2
+        assert sub["excluded_cases"] == ["noise"] and sub["n_excluded"] == 1
+        # noise を外すと平均は薄まらない
+        assert abs(sub["mean"]) < abs(full["mean"])
+        assert "noise" not in sub["diffs"]
+
+    def test_cases_rejects_unknown_ids(self):
+        a = rec("A", {"c1": 0.2})
+        b = rec("B", {"c1": 0.1})
+        with pytest.raises(ValueError):
+            paired_diff([a, b], "A", "B", ["c1", "typo"])
+
+    def test_cases_cannot_empty_the_aggregate(self):
+        a = rec("A", {"c1": 0.2, "c2": 0.3})
+        b = rec("B", {"c1": 0.1, "c2": 0.2})
+        with pytest.raises(ValueError):
+            paired_diff([a, b], "A", "B", [])
+
+    def test_figure_keeps_excluded_cases_visible(self):
+        """対象外は消さない。消すと何を外したか図から確認できなくなる。"""
+        a = rec("A", {"c1": 0.20, "c2": 0.10, "noise": 0.90})
+        b = rec("B", {"c1": 0.15, "c2": 0.05, "noise": 0.10})
+        fig = paired_diff_figure([a, b], "A", "B", ["c1", "c2"])
+        ys = [y for tr in fig.data for y in tr.y]
+        assert "noise" in ys                      # 描かれている
+        assert len(fig.data) == 2                 # 対象/対象外で別トレース
+        assert "集計対象外" in fig.layout.title.text
+
     def test_higher_is_better_sign_is_flipped(self):
         a = rec("A", {"c1": 100.0}, hib=True)
         b = rec("B", {"c1": 120.0}, hib=True)

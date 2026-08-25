@@ -130,8 +130,12 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
     標準の節（台帳・推移・ヒートマップ・自動上位2試行差・汎化ギャップ）に加えて、
     判断の骨格を呼び出し側が指定できる:
 
-    - pairs: [(baseline, candidate), ...] — 比較したいペアを明示する。
-      自動の上位2試行では「食い違うペア」「決定の対立軸」が出てこないことがある。
+    - pairs: [(baseline, candidate), ...] または
+      [(baseline, candidate, [集計対象のcase_id, ...]), ...] — 比較したいペアを
+      明示する。自動の上位2試行では「食い違うペア」「決定の対立軸」が出てこない
+      ことがある。第3要素を渡すと集計をその部分集合に限る（両試行で条件が同じで
+      ないケースを平均に混ぜないため）。**対象外のケースは図から消さず灰色で残す**
+      ので、何を外したかは目で確認できる。
     - strata: {層名: [case_id, ...]} — 層別平均。層の定義はドメイン知識なので
       呼び出し側が持つ（例: House Prices の難fold3）。
     - metric_views: [{"metric": 名前, "reference": 基準値, "reference_label": 説明,
@@ -158,13 +162,20 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
     parts_gap = _gap_section(records, metric)
 
     extras = []
-    for baseline, candidate in pairs or []:
-        d = paired_diff(records, baseline, candidate)
-        fig = paired_diff_figure(records, baseline, candidate)
+    for pair in pairs or []:
+        # (baseline, candidate) または (baseline, candidate, 集計対象ケース)
+        baseline, candidate = pair[0], pair[1]
+        sub = list(pair[2]) if len(pair) > 2 else None
+        d = paired_diff(records, baseline, candidate, sub)
+        fig = paired_diff_figure(records, baseline, candidate, sub)
         verdict = (
             f"{d['candidate']} の {d['candidate_wins']}勝 {d['baseline_wins']}敗 "
-            f"{d['ties']}分。"
+            f"{d['ties']}分（{d['n_cases']}ケース）。"
         )
+        if d["excluded_cases"]:
+            # 何を外したかを本文にも書く。図の灰色バーと合わせて二重に見えるように。
+            verdict += ("集計対象外 " + str(d["n_excluded"]) + " 件: "
+                        + html.escape(", ".join(d["excluded_cases"])) + "。")
         if not d["agrees"]:
             verdict += ("<strong>平均の符号とケース多数決が食い違っているため、"
                         "順位を主張できない。</strong>")
@@ -321,7 +332,8 @@ def _case_heatmap(records: list[TrialRecord], hib: bool) -> str:
     return fig.to_html(full_html=False, include_plotlyjs=False)
 
 
-def paired_diff(records: list[TrialRecord], baseline: str, candidate: str) -> dict:
+def paired_diff(records: list[TrialRecord], baseline: str, candidate: str,
+                cases: list | None = None) -> dict:
     """2試行をケース単位で引き算した結果を返す。
 
     ヒートマップはケース内で正規化するため、特定の2試行の差は読み取れない。
@@ -330,6 +342,14 @@ def paired_diff(records: list[TrialRecord], baseline: str, candidate: str) -> di
     平均と勝敗数の両方を返すのは、この2つが食い違うことがあるため。
     今回のHouse Pricesでは、平均ではLassoが上なのに勝ったfoldは5/15しかない、
     という状態が実際に起きた。平均だけを見ると順位を誤る。
+
+    cases を渡すと**集計をその部分集合に限る**。両試行で条件が同じでない
+    ケースを平均に混ぜないための口。RSNAでは3ラベルがどちらの試行でも損失から
+    外れており（勾配ゼロ＝出力は固定乱数射影）、その差はノイズでしかないのに
+    12ラベルの平均を薄めていた（平均 -0.040 / 中央値 -0.104 と3倍ずれた）。
+
+    除外したケースは `excluded_cases` として必ず返す。黙って落とすと
+    「全ケースを見た」と読めてしまい、それは順位の主張として不正確になる。
     """
     by_name = {r.trial_name: r for r in records}
     for name in (baseline, candidate):
@@ -343,6 +363,16 @@ def paired_diff(records: list[TrialRecord], baseline: str, candidate: str) -> di
     shared = sorted(set(a_scores) & set(b_scores))
     if not shared:
         raise ValueError("the two trials share no cases")
+    excluded: list = []
+    if cases is not None:
+        want = set(cases)
+        unknown = sorted(want - set(shared))
+        if unknown:
+            raise ValueError(f"unknown cases {unknown}; have {shared}")
+        excluded = [c for c in shared if c not in want]
+        shared = [c for c in shared if c in want]
+        if not shared:
+            raise ValueError("cases excluded every shared case")
 
     # 常に「候補が良ければ負」に符号を揃える。指標の向きを気にせず読めるようにする。
     sign = -1.0 if hib else 1.0
@@ -367,39 +397,69 @@ def paired_diff(records: list[TrialRecord], baseline: str, candidate: str) -> di
         "baseline_wins": losses,
         "ties": ties,
         "n_cases": n,
+        # 集計から外したケース。黙って落とさない（全ケースを見たと読まれるため）
+        "excluded_cases": excluded,
+        "n_excluded": len(excluded),
         # 平均の符号と多数決の向きが食い違うか。食い違うなら順位を主張できない。
         "agrees": (sum(values) / n < 0) == (wins > losses),
     }
 
 
-def paired_diff_figure(records: list[TrialRecord], baseline: str, candidate: str):
-    """paired_diff を発散配色の横棒で描く。負（候補が良い）が片側に揃う。"""
-    d = paired_diff(records, baseline, candidate)
-    ordered = sorted(d["cases"], key=lambda c: d["diffs"][c])
-    values = [d["diffs"][c] for c in ordered]
-    limit = max(abs(v) for v in values) or 1.0
-    fig = go.Figure(
-        go.Bar(
-            x=values, y=ordered, orientation="h",
-            marker=dict(color=values, colorscale="RdBu", cmid=0,
-                        cmin=-limit, cmax=limit,
-                        colorbar=dict(title="差")),
-            hovertemplate="case=%{y}<br>差=%{x:.6g}<extra></extra>",
-        )
-    )
+def paired_diff_figure(records: list[TrialRecord], baseline: str, candidate: str,
+                       cases: list | None = None):
+    """paired_diff を発散配色の横棒で描く。負（候補が良い）が片側に揃う。
+
+    cases で集計を絞った場合も、**対象外のケースは消さずに灰色で描く**。
+    消すと「何を除いたか」が図から確認できなくなり、都合の良い部分集合を
+    選んだのか、条件の違うケースを外したのかを読者が区別できない。
+    統計（平均・中央値・勝敗）は対象のケースだけから出す。
+    """
+    d = paired_diff(records, baseline, candidate, cases)
+    by_name = {r.trial_name: r for r in records}
+    a_scores = {c.case_id: c.score for c in by_name[baseline].cases}
+    b_scores = {c.case_id: c.score for c in by_name[candidate].cases}
+    sign = -1.0 if by_name[baseline].higher_is_better else 1.0
+    all_diffs = dict(d["diffs"])
+    for cid in d["excluded_cases"]:
+        all_diffs[cid] = sign * (b_scores[cid] - a_scores[cid])
+
+    ordered = sorted(all_diffs, key=lambda c: all_diffs[c])
+    inc = [c for c in ordered if c in d["diffs"]]
+    exc = [c for c in ordered if c not in d["diffs"]]
+    limit = max((abs(v) for v in all_diffs.values()), default=1.0) or 1.0
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=[all_diffs[c] for c in inc], y=inc, orientation="h", name="集計対象",
+        marker=dict(color=[all_diffs[c] for c in inc], colorscale="RdBu",
+                    cmid=0, cmin=-limit, cmax=limit,
+                    colorbar=dict(title="差")),
+        hovertemplate="case=%{y}<br>差=%{x:.6g}<extra></extra>",
+    ))
+    if exc:
+        fig.add_trace(go.Bar(
+            x=[all_diffs[c] for c in exc], y=exc, orientation="h",
+            name="集計対象外", marker=dict(color="#9aa0a6",
+                                          line=dict(color="#5f6368", width=1)),
+            hovertemplate=("case=%{y}<br>差=%{x:.6g}"
+                           "<br>集計対象外<extra></extra>"),
+        ))
     fig.add_vline(x=d["mean"], line=dict(dash="dash", width=1, color="#444"))
+    head = (f"平均 {d['mean']:+.6g} / 中央値 {d['median']:+.6g}"
+            f" — 候補 {d['candidate_wins']}勝 {d['baseline_wins']}敗"
+            f" {d['ties']}分（{d['n_cases']}ケース）")
+    if exc:
+        head += f"　灰色 {len(exc)} 件は集計対象外: {', '.join(exc)}"
+    if not d["agrees"]:
+        head += "　⚠ 平均と多数決が逆"
     fig.update_layout(
-        height=max(320, 20 * len(ordered) + 140),
-        margin=dict(l=90, r=20, t=40, b=40),
+        barmode="overlay",
+        height=max(320, 20 * len(ordered) + 160),
+        margin=dict(l=90, r=20, t=56, b=40),
         xaxis_title=f"{d['candidate']} − {d['baseline']}（負なら候補が良い）",
         yaxis_title="case",
-        title=dict(
-            text=(f"平均 {d['mean']:+.6g} / 中央値 {d['median']:+.6g}"
-                  f" — 候補 {d['candidate_wins']}勝 {d['baseline_wins']}敗"
-                  f" {d['ties']}分"
-                  + ("" if d["agrees"] else "　⚠ 平均と多数決が逆")),
-            font=dict(size=12),
-        ),
+        showlegend=bool(exc),
+        title=dict(text=head, font=dict(size=12)),
     )
     return fig
 

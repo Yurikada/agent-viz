@@ -214,23 +214,32 @@ def _project_records(project: str):
     return TrialLedger(project).fetch_trials(), None
 
 
-def compare_trials(project: str, baseline: str, candidate: str) -> str:
+def compare_trials(project: str, baseline: str, candidate: str,
+                   cases: str = "") -> str:
     """2試行をケース単位で引き算した判断ビューをJSONで返す。
 
     図の下にあるデータそのもの（平均・中央値・勝敗・ケース別差）を返す。
     平均の符号とケース多数決が食い違う場合 agrees=false になり、
     その場合は順位を主張できない。
 
+    cases を渡すと集計をその部分集合に限る。両試行で条件が同じでないケースを
+    平均に混ぜないための口（RSNAでは勾配が来ていない3ラベルの差がノイズなのに
+    12ラベルの平均を薄め、平均 -0.040 / 中央値 -0.104 と3倍ずれた）。
+    外したケースは excluded_cases に必ず入る。黙って落とすと「全ケースを見た」と
+    読めてしまい、順位の主張として不正確になるため。
+
     Args:
         project: プロジェクト名（MLflow実験名）
         baseline: 基準側の試行名
         candidate: 候補側の試行名（負の差は候補が良い）
+        cases: 集計対象の case_id（カンマ区切り。空なら全ケース）
     """
     records, err = _project_records(project)
     if err:
         return json.dumps(err, ensure_ascii=False)
+    sub = [c.strip() for c in cases.split(",") if c.strip()] or None
     try:
-        d = _report.paired_diff(records, baseline, candidate)
+        d = _report.paired_diff(records, baseline, candidate, sub)
     except ValueError as e:
         return json.dumps({"error": str(e)}, ensure_ascii=False)
     return json.dumps(d, ensure_ascii=False)
