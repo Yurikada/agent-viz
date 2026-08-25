@@ -461,6 +461,7 @@ def _load_view(project: str):
         gr.update(choices=case_ids, value=[]),
         gr.update(choices=trial_names, value=default_a),
         gr.update(choices=trial_names, value=default_b),
+        gr.update(choices=case_ids, value=[]),
         _paired_plot(project, default_a, default_b),
         _leverage_plot(project),
         gr.update(choices=trial_names, value=None),
@@ -529,16 +530,28 @@ def _headroom_plot(project, real, oracle, threshold):
         return None
 
 
-def _paired_plot(project, baseline, candidate):
+def _paired_plot(project, baseline, candidate, drop=None):
     """任意の2試行を対比する。レポートは上位2件を自動で選ぶが、
-    平均と多数決が食い違うペアはそこに出てこないことがある。"""
+    平均と多数決が食い違うペアはそこに出てこないことがある。
+
+    drop に挙げたケースは**集計から外す**。両試行で条件が同じでないケースを
+    平均に混ぜないための口（RSNAでは勾配の来ていない3ラベルの差がノイズなのに
+    12ラベルの平均を薄め、平均 -0.040 に対し中央値 -0.104 と3倍ずれた）。
+    外したケースは図から消さず灰色で残るので、何を外したかは目で確認できる。
+    """
     if not (project and baseline and candidate):
         return None
     if baseline == candidate:
         return None
     records = TrialLedger(project).fetch_trials()
+    keep = None
+    if drop:
+        ids = {c.case_id for r in records for c in r.cases}
+        keep = sorted(ids - set(drop))
+        if not keep:
+            return None
     try:
-        return paired_diff_figure(records, baseline, candidate)
+        return paired_diff_figure(records, baseline, candidate, keep)
     except ValueError:
         return None
 
@@ -632,6 +645,14 @@ def build_app() -> gr.Blocks:
         with gr.Row():
             cmp_a = gr.Dropdown(label="基準", choices=[], scale=1)
             cmp_b = gr.Dropdown(label="候補", choices=[], scale=1)
+            cmp_drop = gr.Dropdown(label="集計から外すケース（複数可）",
+                                   choices=[], multiselect=True,
+                                   allow_custom_value=True, scale=2)
+        gr.Markdown(
+            "外したケースは**図から消さず灰色で残る**。消すと、都合の良い部分集合を"
+            "選んだのか、条件の違うケースを外したのかを読む側が区別できない。"
+            "統計（平均・中央値・勝敗）は残したケースだけから出る。"
+        )
         paired = gr.Plot(label="候補 − 基準（負なら候補が良い）")
 
         gr.Markdown(
@@ -703,7 +724,7 @@ def build_app() -> gr.Blocks:
 
         # UI内部コールバックはMCPツールとして露出させない (api_name=False)
         view_outputs = [trials_df, heatmap, case_plot, case_df, sel_trials,
-                        sel_cases, cmp_a, cmp_b, paired, leverage,
+                        sel_cases, cmp_a, cmp_b, cmp_drop, paired, leverage,
                         hr_real, hr_oracle, hr_plot]
         # change はブラウザ環境によって発火しないことがあるため select も併用する
         project.change(_load_view, [project], view_outputs, api_name=False)
@@ -719,11 +740,11 @@ def build_app() -> gr.Blocks:
         res_btn.click(_resolve_ui, [res_id, res_note], [submit_msg, fb_df],
                       api_name=False)
 
-        for widget in (cmp_a, cmp_b):
-            widget.change(_paired_plot, [project, cmp_a, cmp_b], [paired],
-                          api_name=False)
-            widget.select(_paired_plot, [project, cmp_a, cmp_b], [paired],
-                          api_name=False)
+        for widget in (cmp_a, cmp_b, cmp_drop):
+            widget.change(_paired_plot, [project, cmp_a, cmp_b, cmp_drop],
+                          [paired], api_name=False)
+            widget.select(_paired_plot, [project, cmp_a, cmp_b, cmp_drop],
+                          [paired], api_name=False)
 
         for widget in (hr_real, hr_oracle, hr_threshold):
             widget.change(_headroom_plot,
