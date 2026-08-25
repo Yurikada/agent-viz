@@ -83,6 +83,30 @@ class TestKaggle:
         page = build_report(recs)
         assert "汎化ギャップ" not in page
 
+    def test_from_per_label(self):
+        rec = kaggle.from_per_label(
+            "rsna", "e04",
+            {"ACL": 0.82, "MCL": 0.56, "Lateral OA": 0.31},
+            label_meta={"ACL": {"teacher_weight": 0.817}},
+        )
+        assert rec.domain == "kaggle"
+        assert rec.primary_metric == "macro_auc"
+        assert rec.metrics["macro_auc"] == pytest.approx((0.82 + 0.56 + 0.31) / 3)
+        assert rec.metrics["label_min"] == pytest.approx(0.31)
+        assert [c.case_id for c in rec.cases] == ["ACL", "MCL", "Lateral OA"]
+        # 教師の濃さを meta に持たせて層別の材料にする
+        assert rec.cases[0].meta["teacher_weight"] == pytest.approx(0.817)
+        assert rec.cases[1].meta == {}
+
+    def test_from_per_label_metric_name(self):
+        rec = kaggle.from_per_label("p", "t", {"a": 0.5}, metric_name="macro_f1")
+        assert rec.primary_metric == "macro_f1"
+        assert "cv_mean" not in rec.metrics
+
+    def test_from_per_label_rejects_empty(self):
+        with pytest.raises(ValueError):
+            kaggle.from_per_label("p", "t", {})
+
 
 class TestTrade:
     def test_from_walkforward_dict(self):

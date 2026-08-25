@@ -37,7 +37,12 @@
 ## Phase 1（実装済み）
 
 - `agentviz.adapters.ahc` — 自前AHCランナー実測形式の取込。`from_results_json`（results/*.json）と `from_experiments_jsonl`（1行=1実験。壊れた行はエラーとして返して続行、metrics空の行はper-seed結果から再計算して救済、別端末の絶対パスは `results_dir` でファイル名解決）
-- `agentviz.adapters.kaggle` — `from_cv(fold_scores, lb_score=...)`。ケース=fold、LBは `lb_score` メトリクス
+- `agentviz.adapters.kaggle` — `from_cv(fold_scores, lb_score=...)`。ケース=fold、LBは `lb_score` メトリクス。
+  macro AUC / macro F1 のように**指標がラベル別スコアの平均**で定義されるコンペ向けに
+  `from_per_label(label_scores, label_meta=..., metric_name="macro_auc")` を持つ（ケース=ラベル）。
+  主指標を `cv_mean` と呼ばないのは、fold間のばらつき（測定の揺れ）とラベル間の落差（実力の差）を
+  取り違えないため。動かせるのは後者である。`label_meta` はケースの meta に入り、
+  教師の濃さや陽性数による層別の材料になる
 - `agentviz.adapters.trade` — `from_walkforward(windows, ...)`。ケース=ウォークフォワード窓。OOSは `oos_score` メトリクス、ティアシートHTMLは `log_trial(artifact_paths=...)` で添付
 - `agentviz.report` — 汎化ギャップ散布図を追加（`lb_score` / `oos_score` を持つ試行が2つ以上で自動表示。CV vs LB＝IS vs OOSを同型に扱う）
 - `agentviz.replay` — `build_replay(frames, infos, events)`。ahc069自作リプレイの骨格（シークバー・再生・コマ送り・←→キー・イベントクリックジャンプ）をドメイン非依存に一般化した自己完結HTML
@@ -113,6 +118,10 @@ UIのドロップダウン選択が反映されない環境では「再読込」
   すべて「測ってから決める」で運用。CV改善のLB転移分析まで
 - [kaggle-house-prices-workflow](https://github.com/Yurikada/kaggle-house-prices-workflow) —
   nested-CVモデル選択。ケース別ヒートマップが平均の順位に隠れた層別反転を検出した初適用
+- `rsna-knee-abnormality-detection` — 弱教師つき12ラベル分類（macro ROC-AUC）。
+  `from_per_label` の初適用。教師の濃さでラベルを層別すると、
+  濃い8ラベル 0.751 に対し教師が枯れた4ラベルが 0.525 で、
+  **指標の1/3が実質未学習**であることが平均 0.6807 の下から出てきた
 - `examples/ingest_ahc069.py` — AHC自前ランナーの実測ログ1133試行の取込
 
 ## ロードマップ
