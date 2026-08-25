@@ -19,6 +19,7 @@ import sys
 import gradio as gr
 
 from .decisions import DecisionError, DecisionStore
+from .viewstate import ViewStateStore, ViewStateError
 from .feedback import PRIORITIES, FeedbackStore
 from .ledger import TrialLedger, list_projects
 from . import report as _report
@@ -245,6 +246,61 @@ def compare_trials(project: str, baseline: str, candidate: str,
     return json.dumps(d, ensure_ascii=False)
 
 
+def point_at_comparison(project: str, baseline: str, candidate: str,
+                        note: str, exclude: str = "") -> str:
+    """**人間のパネルに、いま自分が見ている比較を映す。**
+
+    読み取りツールは自分の手元に数字を出すだけで、人間が別の比較を見ていれば
+    話が噛み合わない。「9ラベルに絞ると8勝1敗」と言葉で条件を伝え直すのは
+    伝言ゲームになり、実際に「除外したのか全部見たのか」が曖昧になった。
+
+    ここで置いた指差しはパネルの再読込で適用され、基準・候補・集計から外す
+    ケースがその通りに設定される。**台帳も決定も書き換えない**。所見でも
+    判断でもなく、視点を合わせるためのポインタである。
+
+    note は必須。理由の書かれていない画面変更は、人間から見れば
+    「勝手に表示が変わった」でしかない。
+
+    Args:
+        project: プロジェクト名
+        baseline: 基準側の試行名
+        candidate: 候補側の試行名
+        note: なぜこの比較を見せたいのか（必須）
+        exclude: 集計から外す case_id（カンマ区切り、省略可）
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    drop = [c.strip() for c in exclude.split(",") if c.strip()]
+    ids = {c.case_id for r in records for c in r.cases}
+    unknown = sorted(set(drop) - ids)
+    if unknown:
+        return json.dumps({"error": f"unknown cases {unknown}"}, ensure_ascii=False)
+    keep = sorted(ids - set(drop)) if drop else None
+    try:
+        d = _report.paired_diff(records, baseline, candidate, keep)
+    except ValueError as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    try:
+        ptr = ViewStateStore().point(project, baseline, candidate, drop, note)
+    except ViewStateError as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    # 指差しと同時に、その比較の数字も返す。人間の画面と自分の手元を
+    # 同じ呼び出しで揃えるため（別々に取ると食い違いうる）。
+    return json.dumps({"pointer": ptr.to_dict(), "paired_diff": d},
+                      ensure_ascii=False)
+
+
+def clear_comparison_pointer(project: str) -> str:
+    """比較の指差しを解除する。パネルは既定（上位2試行）へ戻る。
+
+    Args:
+        project: プロジェクト名
+    """
+    ViewStateStore().clear(project)
+    return json.dumps({"cleared": project}, ensure_ascii=False)
+
+
 def strata_means(project: str, strata: str, rest_label: str = "その他") -> str:
     """ケースを層に分けた試行×層の平均をJSONで返す。
 
@@ -452,6 +508,23 @@ def _load_view(project: str):
                     reverse=records[0].higher_is_better) if records else []
     default_b = ranked[0].trial_name if ranked else None
     default_a = ranked[1].trial_name if len(ranked) > 1 else None
+    # エージェントの指差し（viewstate）。あれば比較の初期値に使う。
+    # **人間の選択を黙って上書きしない**ため、適用したことと理由を画面に出し、
+    # 解除の口（下の「指差しを解除」）を必ず添える。
+    ptr = ViewStateStore().current(project)
+    ptr_a, ptr_b, ptr_drop = default_a, default_b, []
+    ptr_msg = ""
+    if ptr and ptr.baseline in trial_names and ptr.candidate in trial_names:
+        ptr_a, ptr_b = ptr.baseline, ptr.candidate
+        ptr_drop = [c for c in ptr.exclude if c in case_ids]
+        ptr_msg = ("**%s が %s に指定した比較を表示しています。**\n\n"
+                   "> %s\n\n"
+                   "基準 `%s` → 候補 `%s`"
+                   % (ptr.by, ptr.created_at, ptr.note, ptr.baseline,
+                      ptr.candidate))
+        if ptr_drop:
+            ptr_msg += "　集計から外す: " + ", ".join(ptr_drop)
+
     return (
         rows,
         fig,
@@ -459,10 +532,11 @@ def _load_view(project: str):
         _case_detail_frame(records),
         gr.update(choices=trial_names, value=[]),
         gr.update(choices=case_ids, value=[]),
-        gr.update(choices=trial_names, value=default_a),
-        gr.update(choices=trial_names, value=default_b),
-        gr.update(choices=case_ids, value=[]),
-        _paired_plot(project, default_a, default_b),
+        gr.update(choices=trial_names, value=ptr_a),
+        gr.update(choices=trial_names, value=ptr_b),
+        gr.update(choices=case_ids, value=ptr_drop),
+        _paired_plot(project, ptr_a, ptr_b, ptr_drop),
+        ptr_msg,
         _leverage_plot(project),
         gr.update(choices=trial_names, value=None),
         gr.update(choices=trial_names, value=None),
@@ -528,6 +602,14 @@ def _headroom_plot(project, real, oracle, threshold):
         return _report.headroom_figure(records, real, oracle, threshold=th)
     except ValueError:
         return None
+
+
+def _clear_pointer(project):
+    """指差しを解除する。人間が自分の選択へ戻れる口を必ず用意する。"""
+    if not project:
+        return ""
+    ViewStateStore().clear(project, by="human")
+    return "指差しを解除しました。「再読込」で既定の比較に戻ります。"
 
 
 def _paired_plot(project, baseline, candidate, drop=None):
@@ -648,6 +730,10 @@ def build_app() -> gr.Blocks:
             cmp_drop = gr.Dropdown(label="集計から外すケース（複数可）",
                                    choices=[], multiselect=True,
                                    allow_custom_value=True, scale=2)
+        # エージェントが point_at_comparison で指した比較の表示。空なら何も出ない。
+        # 誰がいつ何のために指定したかを必ず添える（黙って表示を変えないため）。
+        ptr_banner = gr.Markdown("")
+        ptr_clear_btn = gr.Button("指差しを解除", size="sm")
         gr.Markdown(
             "外したケースは**図から消さず灰色で残る**。消すと、都合の良い部分集合を"
             "選んだのか、条件の違うケースを外したのかを読む側が区別できない。"
@@ -724,8 +810,8 @@ def build_app() -> gr.Blocks:
 
         # UI内部コールバックはMCPツールとして露出させない (api_name=False)
         view_outputs = [trials_df, heatmap, case_plot, case_df, sel_trials,
-                        sel_cases, cmp_a, cmp_b, cmp_drop, paired, leverage,
-                        hr_real, hr_oracle, hr_plot]
+                        sel_cases, cmp_a, cmp_b, cmp_drop, paired, ptr_banner,
+                        leverage, hr_real, hr_oracle, hr_plot]
         # change はブラウザ環境によって発火しないことがあるため select も併用する
         project.change(_load_view, [project], view_outputs, api_name=False)
         project.select(_load_view, [project], view_outputs, api_name=False)
@@ -739,6 +825,9 @@ def build_app() -> gr.Blocks:
                          [submit_msg, fb_df], api_name=False)
         res_btn.click(_resolve_ui, [res_id, res_note], [submit_msg, fb_df],
                       api_name=False)
+
+        ptr_clear_btn.click(_clear_pointer, [project], [ptr_banner],
+                            api_name=False)
 
         for widget in (cmp_a, cmp_b, cmp_drop):
             widget.change(_paired_plot, [project, cmp_a, cmp_b, cmp_drop],
@@ -779,6 +868,11 @@ def build_app() -> gr.Blocks:
         gr.api(decide, api_name="decide")
         gr.api(revise_option, api_name="revise_option")
         gr.api(compare_trials, api_name="compare_trials")
+        # 唯一「人間の画面」を動かす書き込み。台帳も決定も変えず、
+        # どの比較を見ているかだけを合わせる。
+        gr.api(point_at_comparison, api_name="point_at_comparison")
+        gr.api(clear_comparison_pointer,
+               api_name="clear_comparison_pointer")
         gr.api(strata_means, api_name="strata_means")
         gr.api(decision_leverage, api_name="decision_leverage")
         gr.api(list_metric, api_name="list_metric")
