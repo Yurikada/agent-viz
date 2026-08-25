@@ -48,9 +48,12 @@ td.bestcell {{ background: var(--best-bg); font-weight: 600; }}
 <p class="note">各ケース（seed / fold / 期間）内で最良を100とした相対値。列が薄い試行はそのケース群が弱点。</p>
 {heatmap}
 <h2>3b. ケース別詳細（生スコア）</h2>
-<p class="note">相対ヒートマップはケース内で正規化するため、ケースの絶対的な難易度が消える。
-ここは生スコアで、<strong>難しいケース（最良値が悪い）が上</strong>。
-図は点の横位置=絶対水準、範囲線=ケース内のばらつき。表は精密値で、行内の最良セルを強調。</p>
+<p class="note">相対ヒートマップはケース内で正規化するため、ケースの絶対水準が消える。
+ここは生スコアで、<strong>どの試行でも届いていないケース（最良値が低い）が上</strong>。
+図は点の横位置=絶対水準、範囲線=ケース内のばらつき。表は精密値で、行内の最良セルを強調。<br>
+最良値が低い理由はドメインで違う。そのケースが本当に難しいのか、まだ十分に試していないのか、
+教師が無いのか、までは言えない（RSNAでは教師weight 0のラベルが最下位に来た）。
+<strong>並び順は事実であって、原因の主張ではない。</strong></p>
 {case_detail}
 {paired_section}
 {gap_section}
@@ -662,17 +665,23 @@ def metric_bar_figure(records: list[TrialRecord], metric: str,
 
 
 def case_scores(records: list[TrialRecord]) -> list[dict]:
-    """ケース×試行の生スコア行列を「難しいケース順」で返す。
+    """ケース×試行の生スコア行列を「最良値が低い順」で返す。
 
-    相対ヒートマップ（ケース内 best=100 正規化）ではケースの絶対的な難易度が
-    消える。視覚ハンドオフ実験（House Prices）で、絶対水準が突出した3 foldが
-    正規化後は他と区別がつかず、人間ともエージェントとも共有できなかった。
-    hoverのcustomdataでは能動的に触らないと見えないため、注意の配分を変える
-    には**並び順として目に入る形**が要る。ここでの難しさ = そのケースでの
-    最良値の悪さ（どの試行をもってしても届かない水準）。
+    相対ヒートマップ（ケース内 best=100 正規化）ではケースの絶対水準が消える。
+    視覚ハンドオフ実験（House Prices）で、絶対水準が突出した3 foldが正規化後は
+    他と区別がつかず、人間ともエージェントとも共有できなかった。hoverの
+    customdataでは能動的に触らないと見えないため、注意の配分を変えるには
+    **並び順として目に入る形**が要る。
+
+    並べる基準は「そのケースでの最良値の低さ」= どの試行をもってしても
+    届いていない水準。これは**事実であって原因ではない**。かつては
+    「難しいケース順」と呼んでいたが、難易度は解釈であり、ドメインによっては
+    誤診になる。RSNA（ケース=ラベル）では最下位が教師weight 0で勾配が一度も
+    流れていないラベルだった。難しいのではなく、試していない。呼び名が
+    「難しい」だとモデル側を疑いに行くが、直すべきは教師だった。
 
     返り値: [{case_id, best, worst, spread, scores: {trial_name: score|None}}, ...]
-    難しいケースが先頭。scores は全試行のキーを持ち、欠測は None。
+    最良値が低いケースが先頭。scores は全試行のキーを持ち、欠測は None。
     """
     if not records:
         raise ValueError("no trial records")
@@ -694,13 +703,13 @@ def case_scores(records: list[TrialRecord]) -> list[dict]:
             "spread": abs(worst - best),
             "scores": {n: raw[cid].get(n) for n in names},
         })
-    # hib=False: 最良値が大きいケースほど難しい（降順） / hib=True はその逆
+    # hib=False: 最良値が大きいケースほど届いていない（降順） / hib=True はその逆
     rows.sort(key=lambda r: r["best"], reverse=not hib)
     return rows
 
 
 def case_detail_figure(records: list[TrialRecord]):
-    """ケース別生スコアのドットストリップ図。難しいケースが上。
+    """ケース別生スコアのドットストリップ図。最良値が低いケースが上。
 
     表は精密だが視覚的なスキャンに向かない。ここでは絶対難易度を
     「点の横位置」、ケース内のばらつきを「範囲線の長さ」として見せる。
@@ -756,9 +765,9 @@ def case_detail_figure(records: list[TrialRecord]):
 
 
 def case_detail_table(records: list[TrialRecord], max_rows: int = 40) -> str:
-    """ケース別の生スコアをHTML表にする。難しいケースが上、行内最良を強調。
+    """ケース別の生スコアをHTML表にする。最良値が低いケースが上、行内最良を強調。
 
-    max_rows を超える場合は難しい順に先頭 max_rows 件だけを出し、
+    max_rows を超える場合は最良値が低い順に先頭 max_rows 件だけを出し、
     省略した件数を明記する（暗黙の切り捨てをしない）。
     """
     rows = case_scores(records)
@@ -788,7 +797,7 @@ def case_detail_table(records: list[TrialRecord], max_rows: int = 40) -> str:
         )
     note = ""
     if omitted > 0:
-        note = (f"<p class='note'>難しい順に上位{len(shown)}ケースを表示"
+        note = (f"<p class='note'>最良値が低い順に上位{len(shown)}ケースを表示"
                 f"（残り{omitted}件は省略）。</p>")
     order_note = "小さいほど良い指標" if not hib else "大きいほど良い指標"
     return (f"<p class='note'>{order_note}。best=ケース内最良値、"

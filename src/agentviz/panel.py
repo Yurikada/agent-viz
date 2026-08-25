@@ -350,10 +350,11 @@ def archive_trial(project: str, trial_name: str, archived: str = "true") -> str:
 
 
 def case_scores(project: str, case_id: str = "") -> str:
-    """ケース別の生スコアをJSONで返す。難しいケース順。
+    """ケース別の生スコアをJSONで返す。最良値が低い順（難易度ではない）。
 
-    相対ヒートマップ（ケース内正規化）ではケースの絶対的な難易度が消える。
-    ここは正規化前の生スコアで、そのケースでの最良値が悪い順（=難しい順）に並ぶ。
+    相対ヒートマップ（ケース内正規化）ではケースの絶対水準が消える。
+    低い理由（本当に難しい / 試していない / 教師が無い）まではこのビューでは言えない。
+    ここは正規化前の生スコアで、そのケースでの最良値が低い順に並ぶ。
     各行: {case_id, best, worst, spread, scores: {試行名: スコア|null}}。
 
     Args:
@@ -405,7 +406,7 @@ def list_metric(project: str, metric: str) -> str:
 # ---------- 人間向けUI ----------
 
 def _case_detail_frame(records):
-    """ケース別生スコアの表示用DataFrame。難しいケースが上。"""
+    """ケース別生スコアの表示用DataFrame。最良値が低いケースが上。"""
     import pandas as pd
 
     if not records or not any(r.cases for r in records):
@@ -604,12 +605,14 @@ def build_app() -> gr.Blocks:
 
         gr.Markdown(
             "### ケース別詳細（生スコア）\n"
-            "相対ヒートマップはケース内で正規化するため、ケースの絶対的な難易度が消える。"
-            "ここは生スコアで、**難しいケース（best列が悪い）が上**。"
-            "図は点の横位置=絶対水準、範囲線=ケース内のばらつき。表は精密値。"
+            "相対ヒートマップはケース内で正規化するため、ケースの絶対水準が消える。"
+            "ここは生スコアで、**どの試行でも届いていないケース（best列が低い）が上**。"
+            "図は点の横位置=絶対水準、範囲線=ケース内のばらつき。表は精密値。\n\n"
+            "best が低い理由はドメインで違う（本当に難しい / まだ試していない / "
+            "教師が無い）。**並び順は事実であって、原因の主張ではない。**"
         )
-        case_plot = gr.Plot(label="ケース別 生スコア（ドットストリップ、難しい順）")
-        case_df = gr.Dataframe(label="ケース別 生スコア（難しい順）",
+        case_plot = gr.Plot(label="ケース別 生スコア（ドットストリップ、best昇順）")
+        case_df = gr.Dataframe(label="ケース別 生スコア（best昇順）",
                                interactive=False)
 
         gr.Markdown(
