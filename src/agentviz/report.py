@@ -1008,3 +1008,108 @@ def case_heatmap_figure(records: list[TrialRecord], hib: bool):
         xaxis_title="trial", yaxis_title="case",
     )
     return fig
+
+
+# --- 実ケースの確認 ----------------------------------------------------------
+# case は集計の器で、中身は台帳から見えなかった。「Baker's が弱い」までは
+# 共有できても、どの実例をどう外したかが残らないので、人間とエージェントは
+# 別々のものを思い浮かべたまま議論することになる。ここはその中身を開く層。
+
+EXAMPLE_SORTS = ("abs_error", "error", "y_pred", "example_id")
+
+
+def _examples_of(records: list[TrialRecord], trial: str) -> list:
+    by_name = {r.trial_name: r for r in records}
+    if trial not in by_name:
+        raise ValueError(f"unknown trial {trial!r}; have {sorted(by_name)}")
+    return by_name[trial].examples
+
+
+def example_rows(records: list[TrialRecord], trial: str, case_id: str = "",
+                 sort: str = "abs_error", limit: int = 50) -> dict:
+    """1試行の実例を並べて返す。既定は誤差の大きい順。
+
+    **正解の無い実例を0として扱わない。** y_true が無ければ error は None で、
+    誤差での並べ替えはできない。その場合は黙って別の順序にせず、
+    `sort_fallback` に何が起きたかを書いて返す（黙って並べ替えると、
+    読み手は「誤差順の上位」を見ていると思い込む）。
+    """
+    if sort not in EXAMPLE_SORTS:
+        raise ValueError(f"sort must be one of {EXAMPLE_SORTS}, got {sort!r}")
+    ex = _examples_of(records, trial)
+    if case_id:
+        ex = [e for e in ex if e.case_id == case_id]
+    rows = [{"example_id": e.example_id, "case_id": e.case_id,
+             "y_pred": e.y_pred, "y_true": e.y_true, "error": e.error,
+             "meta": e.meta} for e in ex]
+    n_scored = sum(1 for r in rows if r["error"] is not None)
+    fallback = ""
+    key = sort
+    if not rows:
+        # 「実例が無い」と「正解が無い」を同じ文言で返すと、取込を直すべきか
+        # 教師を直すべきかを読み手が取り違える。別の文にする。
+        fallback = ("この試行に実例が入っていない。"
+                    "取込側で TrialRecord(examples=[...]) を渡す")
+    elif sort in ("abs_error", "error") and n_scored == 0:
+        key = "y_pred"
+        fallback = ("y_true を持つ実例が無いので誤差では並べられない。"
+                    "y_pred の降順にした")
+    if key == "abs_error":
+        rows.sort(key=lambda r: (r["error"] is None, -abs(r["error"] or 0.0)))
+    elif key == "error":
+        rows.sort(key=lambda r: (r["error"] is None, r["error"]))
+    elif key == "y_pred":
+        rows.sort(key=lambda r: -r["y_pred"])
+    else:
+        rows.sort(key=lambda r: r["example_id"])
+    return {"trial": trial, "case_id": case_id or None, "sort": key,
+            "sort_fallback": fallback, "n_total": len(rows),
+            "n_with_y_true": n_scored, "rows": rows[:limit],
+            "n_shown": min(limit, len(rows))}
+
+
+def example_disagreements(records: list[TrialRecord], baseline: str,
+                          candidate: str, case_id: str = "",
+                          limit: int = 20) -> dict:
+    """同じ実例を2試行がどう違えたか。**議論の共有物になる最小の単位。**
+
+    符号は paired_diff と揃える（負なら候補が良い）。ただしここで「良い」を
+    決められるのは **y_true があるときだけ** である。正解が無ければ言えるのは
+    「予測がどれだけ違うか」までで、どちらが良いかは言えない。
+    その区別を `comparable` と `n_not_comparable` で明示する。
+    """
+    a = {(e.case_id, e.example_id): e for e in _examples_of(records, baseline)}
+    b = {(e.case_id, e.example_id): e for e in _examples_of(records, candidate)}
+    shared = sorted(set(a) & set(b))
+    if case_id:
+        shared = [k for k in shared if k[0] == case_id]
+    rows, n_bad = [], 0
+    for k in shared:
+        ea, eb = a[k], b[k]
+        comparable = ea.y_true is not None and eb.y_true is not None
+        if comparable:
+            # 誤差は小さいほど良いので、指標の向きに関係なく
+            # |候補の誤差| - |基準の誤差| が負なら候補が良い。
+            delta = abs(eb.error) - abs(ea.error)
+        else:
+            delta = None
+            n_bad += 1
+        rows.append({"case_id": k[0], "example_id": k[1],
+                     "y_true": ea.y_true if comparable else None,
+                     "y_pred_baseline": ea.y_pred, "y_pred_candidate": eb.y_pred,
+                     "pred_shift": eb.y_pred - ea.y_pred,
+                     "delta": delta, "comparable": comparable,
+                     "meta": ea.meta or eb.meta})
+    rows.sort(key=lambda r: (r["delta"] is None, -abs(r["delta"] if r["delta"]
+                                                      is not None else r["pred_shift"])))
+    wins = sum(1 for r in rows if r["delta"] is not None and r["delta"] < 0)
+    losses = sum(1 for r in rows if r["delta"] is not None and r["delta"] > 0)
+    return {
+        "baseline": baseline, "candidate": candidate, "case_id": case_id or None,
+        "n_shared": len(rows), "n_not_comparable": n_bad,
+        "delta_definition": "|候補の誤差| − |基準の誤差|（負なら候補が良い）",
+        "candidate_wins": wins, "baseline_wins": losses,
+        "note": ("y_true の無い実例は delta が None になる。"
+                 "予測の差 pred_shift は出るが、どちらが良いかは言えない。"),
+        "rows": rows[:limit], "n_shown": min(limit, len(rows)),
+    }

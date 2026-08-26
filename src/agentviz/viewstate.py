@@ -43,6 +43,11 @@ class Pointer:
     baseline: str
     candidate: str
     exclude: list = field(default_factory=list)
+    # 実ケースの指差し（任意）。case_id を入れるとパネルはその中身を開き、
+    # example_ids があればその行を強調する。比較の指差しと同じ1本のポインタに
+    # 相乗りさせるのは、人間の画面が同時に2つの「今見ているもの」を持てないため。
+    case_id: str = ""
+    example_ids: list = field(default_factory=list)
     note: str = ""
     by: str = "agent"
     created_at: str = ""
@@ -61,6 +66,11 @@ class Pointer:
             # しかならない。必須にする。
             raise ViewStateError("note is required: なぜこの比較を見せたいのか")
         self.exclude = [str(c) for c in self.exclude]
+        self.example_ids = [str(e) for e in self.example_ids]
+        if self.example_ids and not self.case_id:
+            # どのケースの実例なのかが無いと、同名 example_id が別ケースにある
+            # ときに人間とエージェントで別の行を見ることになる。
+            raise ViewStateError("example_ids を指すときは case_id も必要")
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -77,10 +87,17 @@ class ViewStateStore:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     def point(self, project: str, baseline: str, candidate: str,
-              exclude=None, note: str = "", by: str = "agent") -> Pointer:
-        """比較の指差しを置く。パネルは次の読み込みでこれを適用する。"""
+              exclude=None, note: str = "", by: str = "agent",
+              case_id: str = "", example_ids=None) -> Pointer:
+        """比較の指差しを置く。パネルは次の読み込みでこれを適用する。
+
+        case_id / example_ids を添えると、比較に加えて**その実例**まで
+        画面を合わせる。「Baker's が弱い」で止まらず、どの実例を見て
+        言っているのかを人間の画面に出すため。
+        """
         p = Pointer(project=project, baseline=baseline, candidate=candidate,
-                    exclude=list(exclude or []), note=note, by=by)
+                    exclude=list(exclude or []), note=note, by=by,
+                    case_id=case_id, example_ids=list(example_ids or []))
         self._append({"event": "point", **p.to_dict()})
         return p
 

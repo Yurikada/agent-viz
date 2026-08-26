@@ -132,12 +132,45 @@ UIのドロップダウン選択が反映されない環境では「再読込」
   premisesに同梱
 - **汎化ギャップ散布図** — `lb_score` / `oos_score` 付き試行が2つ以上で自動表示
 
+## 実ケースの確認（実装済み）— ケースの中身を開く
+
+`case` は集計の器（RSNAならラベル、AHCならseed、トレードなら期間）で、
+**その中で何が起きたかは台帳から見えなかった**。「Baker's が弱い」までは
+人間とエージェントで共有できても、どの実例をどう外したかは残らないので、
+双方が別のものを思い浮かべたまま原因を議論することになる。実際にRSNAで
+「教師が悪いのか画像が難しいのか」の往復がここで止まった。
+
+- `ExampleResult(example_id, case_id, y_pred, y_true=None, meta={})` —
+  ケースの中の1件。`TrialRecord(examples=[...])` に入れる。
+  **`y_true` は無くてよい**。その場合 `error` は None で、誤差では並べられない。
+  無いものを0として扱わない（0にすると「正解が無いだけの実例」が誤差順の
+  上位に混ざり、見た目には分からない）
+- 上限 `MAX_EXAMPLES=20000`。台帳は全件保存の場所ではなく、**議論のために覗く**ところ。
+  超えたら理由付きで断る
+- `example_rows` / MCP `list_examples` — 1試行の実例を誤差の大きい順に。
+  正解が1件も無ければ黙って別の順序にせず、`sort_fallback` に何をしたかを書く。
+  「実例が無い」と「正解が無い」は別の文言にする（直す場所が違うため）
+- `example_disagreements` / MCP `compare_examples` — 同じ実例を2試行がどう違えたか。
+  符号は `paired_diff` と揃える（負なら候補が良い）。ただし**どちらが良いかを
+  言えるのは `y_true` があるときだけ**で、無ければ `delta` は None、
+  `pred_shift` だけが出る。「違う」と「良い」を混ぜない
+- MCP `point_at_examples` — 実例まで人間の画面を合わせ、**同じ呼び出しで中身も返す**。
+  `case_id` は必須（同名 `example_id` が別ケースにありうる）。`note` も必須。
+  比較の指差しと同じ1本のポインタに相乗りする。人間の画面が同時に2つの
+  「今見ているもの」を持てないため
+- パネルに「実ケース」節。指差しが実例まで指しているときだけ開く。
+  指していないのに勝手に何かを開かないのは viewstate の約束と同じ
+
+**まだできないこと**: 実例を入れると study 単位のブートストラップが可能になるが、
+それ自体は未実装。ケース単位の再標本化（`case_resample_range`）は
+信頼区間ではないので、順位の主張には使えないままである。
+
 ## 運用部品
 
 - **試行アーカイブ** `set_archived` / `archive_trial` — フェーズが進んで決着した試行を
   可逆に非表示化し、可視化の分解能を保つ（削除しない。履歴はMLflowに残る）
 - **ダークモード** — レポートはprefers-color-scheme対応（Plotly図はrelayoutで追随）
-- パネルMCPツール17本（読み取り13＋書き込みは `add_feedback` 系・`decide` / `archive_trial`・`point_at_comparison` / `clear_comparison_pointer`。最後の2つは台帳を変えず、人間の画面が見ている比較だけを動かす）
+- パネルMCPツール20本（読み取り15＋書き込みは `add_feedback` 系・`decide` / `archive_trial`・`point_at_comparison` / `point_at_examples` / `clear_comparison_pointer`。指差し3本は台帳を変えず、人間の画面が見ているものだけを動かす）
 
 ## 実運用の適用例（ケーススタディ）
 

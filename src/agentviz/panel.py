@@ -299,6 +299,105 @@ def point_at_comparison(project: str, baseline: str, candidate: str,
                       ensure_ascii=False)
 
 
+def list_examples(project: str, trial: str, case_id: str = "",
+                  sort: str = "abs_error", limit: int = 50) -> str:
+    """ケースの中身（実例）を1試行ぶん並べてJSONで返す。
+
+    case は集計の器でしかなく、その中で何が起きたかは台帳から見えなかった。
+    「Baker's が弱い」までは人間と共有できても、どの実例をどう外したかは
+    残らないので、双方が別のものを思い浮かべたまま議論することになる。
+
+    既定は誤差の大きい順。**y_true の無い実例を0として扱わない**ので、
+    正解が1件も無ければ誤差では並べられず、`sort_fallback` に何をしたかが入る。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        trial: 試行名
+        case_id: 絞り込むケース（空なら全ケース）
+        sort: abs_error / error / y_pred / example_id
+        limit: 返す件数
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    try:
+        return json.dumps(_report.example_rows(records, trial, case_id, sort, limit),
+                          ensure_ascii=False)
+    except ValueError as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def compare_examples(project: str, baseline: str, candidate: str,
+                     case_id: str = "", limit: int = 20) -> str:
+    """同じ実例を2試行がどう違えたかをJSONで返す。**議論の共有物。**
+
+    集計の差（paired_diff）は「どのケースで効いたか」までしか言えない。
+    その中のどの実例で何が変わったのかを見ないと、原因の議論が
+    「たぶん教師が悪い」「たぶん画像が難しい」の水掛け論になる。
+
+    符号は paired_diff と揃える（負なら候補が良い）。ただし**どちらが良いかを
+    言えるのは y_true があるときだけ**で、無い実例は delta が None になり
+    `n_not_comparable` に数えられる。予測の差 pred_shift は出るが、
+    それは「違う」であって「良い」ではない。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        baseline: 基準側の試行名
+        candidate: 候補側の試行名（delta が負なら候補が良い）
+        case_id: 絞り込むケース（空なら全ケース）
+        limit: 返す件数（差の大きい順）
+    """
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    try:
+        return json.dumps(
+            _report.example_disagreements(records, baseline, candidate,
+                                          case_id, limit),
+            ensure_ascii=False)
+    except ValueError as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def point_at_examples(project: str, baseline: str, candidate: str,
+                      case_id: str, example_ids: str = "",
+                      note: str = "") -> str:
+    """実例まで人間の画面を合わせ、**同じ呼び出しでその中身も返す**。
+
+    比較の指差し（point_at_comparison）は「どの2試行をどのケース集合で見るか」
+    までだった。原因の議論は実例の上で起きるので、そこまで合わせる口を分ける。
+
+    数字と画面を別々に取ると食い違いうるので、指差しと同時に
+    `compare_examples` と同じ内容を返す。`note` は必須で、理由の無い画面変更は
+    人間から見れば「勝手に変わった」でしかない。
+
+    Args:
+        project: プロジェクト名（MLflow実験名）
+        baseline: 基準側の試行名
+        candidate: 候補側の試行名
+        case_id: 開くケース（必須。同名 example_id が別ケースにありうるため）
+        example_ids: 強調する実例（カンマ区切り。空なら差の大きい順に表示）
+        note: なぜこの実例を見せたいのか（必須）
+    """
+    ids = [e.strip() for e in example_ids.split(",") if e.strip()]
+    if not case_id:
+        return json.dumps({"error": "case_id は必須（どのケースの実例か）"},
+                          ensure_ascii=False)
+    records, err = _project_records(project)
+    if err:
+        return json.dumps(err, ensure_ascii=False)
+    try:
+        rows = _report.example_disagreements(records, baseline, candidate,
+                                             case_id, limit=max(len(ids), 20))
+        ptr = ViewStateStore().point(project, baseline, candidate, exclude=[],
+                                     note=note, by="agent", case_id=case_id,
+                                     example_ids=ids)
+    except (ValueError, ViewStateError) as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+    return json.dumps({"pointer": ptr.to_dict(), "examples": rows},
+                      ensure_ascii=False)
+
+
 def clear_comparison_pointer(project: str) -> str:
     """比較の指差しを解除する。パネルは既定（上位2試行）へ戻る。
 
@@ -495,13 +594,54 @@ def _case_detail_frame(records):
     ])
 
 
+EXAMPLE_HEADERS = ["example_id", "y_true", "基準の予測", "候補の予測",
+                   "delta(負=候補が良い)", "比較可能"]
+
+
+def _examples_view(project, ptr, records):
+    """指差しが実例まで指しているときだけ中身を開く。
+
+    指していないのに勝手に何かを開かないのは、人間が見ているものを
+    エージェントが黙って変えないという viewstate の約束と同じ理由。
+    """
+    has_ex = any(r.examples for r in records)
+    if not has_ex:
+        return ("この台帳には実例が入っていない。取込側で `examples` を渡すと"
+                "ケースの中身を開けるようになる。", [])
+    if not (ptr and ptr.case_id):
+        return ("実例の指差しなし。`point_at_examples` でケースを指すと"
+                "ここに中身が出る。", [])
+    try:
+        d = _report.example_disagreements(records, ptr.baseline, ptr.candidate,
+                                          ptr.case_id, limit=50)
+    except ValueError as e:
+        return ("⚠ %s" % e, [])
+    focus = set(ptr.example_ids)
+    rows = []
+    for r in d["rows"]:
+        mark = "★ " if r["example_id"] in focus else ""
+        rows.append([mark + r["example_id"], r["y_true"],
+                     round(r["y_pred_baseline"], 4),
+                     round(r["y_pred_candidate"], 4),
+                     None if r["delta"] is None else round(r["delta"], 4),
+                     "○" if r["comparable"] else "×"])
+    md = ("**ケース `%s` の実例**（%s → %s）。%s\n\n"
+          "候補 %d勝 %d敗 / 比較不能 %d件。★ はエージェントが名指しした行。"
+          % (ptr.case_id, ptr.baseline, ptr.candidate, d["delta_definition"],
+             d["candidate_wins"], d["baseline_wins"], d["n_not_comparable"]))
+    if d["n_not_comparable"]:
+        md += ("\n\n⚠ y_true の無い実例は delta が空欄。予測は違っても"
+               "**どちらが良いかは言えない**。")
+    return md, rows
+
+
 def _load_view(project: str):
     if not project:
         return ([], None, None, gr.update(value=None), gr.update(choices=[]),
                 gr.update(choices=[]), gr.update(choices=[]),
                 gr.update(choices=[]), None, None,
                 gr.update(choices=[], value=None), gr.update(choices=[], value=None),
-                None)
+                None, "", [])
     ledger = TrialLedger(project)
     records = ledger.fetch_trials(limit=VIEW_LIMIT)
     rows = [
@@ -549,6 +689,7 @@ def _load_view(project: str):
         gr.update(choices=trial_names, value=None),
         gr.update(choices=trial_names, value=None),
         None,
+        *_examples_view(project, ptr, records),
     )
 
 
@@ -753,6 +894,17 @@ def build_app() -> gr.Blocks:
         paired = gr.Plot(label="ケース別の差（負なら候補が良い）")
 
         gr.Markdown(
+            "### 実ケース\n"
+            "ケースは集計の器で、中身は台帳から見えない。「このラベルが弱い」で"
+            "止まると、人間とエージェントが**別々の実例を思い浮かべたまま**"
+            "原因を議論することになる。ここはその中身を開く場所で、"
+            "エージェントが `point_at_examples` で指したものが出る。"
+        )
+        examples_md = gr.Markdown("")
+        examples_df = gr.Dataframe(headers=EXAMPLE_HEADERS, interactive=False,
+                                   wrap=True, label="実例（差の大きい順）")
+
+        gr.Markdown(
             "### 決定の効き幅\n"
             "選択肢を取り替えたとき主要メトリクスがどれだけ動くか。"
             "**上にある決定ほど先に決める。** 決定点に登録された選択肢だけで測る"
@@ -822,7 +974,8 @@ def build_app() -> gr.Blocks:
         # UI内部コールバックはMCPツールとして露出させない (api_name=False)
         view_outputs = [trials_df, heatmap, case_plot, case_df, sel_trials,
                         sel_cases, cmp_a, cmp_b, cmp_drop, paired, ptr_banner,
-                        leverage, hr_real, hr_oracle, hr_plot]
+                        leverage, hr_real, hr_oracle, hr_plot,
+                        examples_md, examples_df]
         # change はブラウザ環境によって発火しないことがあるため select も併用する
         project.change(_load_view, [project], view_outputs, api_name=False)
         project.select(_load_view, [project], view_outputs, api_name=False)
@@ -871,6 +1024,9 @@ def build_app() -> gr.Blocks:
 
         # エージェント向けMCPツール（UIには出ないAPIエンドポイント）
         gr.api(list_trials, api_name="list_trials")
+        gr.api(list_examples, api_name="list_examples")
+        gr.api(compare_examples, api_name="compare_examples")
+        gr.api(point_at_examples, api_name="point_at_examples")
         gr.api(list_feedback, api_name="list_feedback")
         gr.api(resolve_feedback, api_name="resolve_feedback")
         gr.api(add_feedback, api_name="add_feedback")
