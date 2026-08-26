@@ -37,39 +37,50 @@ class TestPairedDiff:
         assert d["candidate_wins"] == 1
         assert d["baseline_wins"] == 1
 
-    def test_bootstrap_ci_brackets_the_mean_and_is_deterministic(self):
-        """差の信頼区間。勝敗と平均だけでは「本物か」に答えられない。
-
-        seed を固定するのは、同じ台帳から同じ区間が出ないと、区間が動いたのか
-        乱数が動いたのかを人間が区別できないため。
-        """
+    def test_case_resample_range_is_deterministic_and_brackets_the_mean(self):
+        """ケースを引き直した散らばり。seed 固定なので同じ台帳から同じ値が出る。"""
         a = rec("A", {"c%d" % i: 0.5 for i in range(12)}, hib=True)
         b = rec("B", {"c%d" % i: 0.5 + 0.01 * i for i in range(12)}, hib=True)
         d1 = paired_diff([a, b], "A", "B")
         d2 = paired_diff([a, b], "A", "B")
-        assert d1["ci95"] == d2["ci95"]                       # 決定的
-        assert d1["ci95"][0] <= d1["mean"] <= d1["ci95"][1]   # 平均を挟む
-        assert d1["ci_resamples_over"] == "cases"
+        r = d1["case_resample_range"]
+        assert r == d2["case_resample_range"]
+        assert r[0] <= d1["mean"] <= r[1]
+        assert d1["resamples_over"] == "cases"
 
-    def test_bootstrap_ci_says_when_it_crosses_zero(self):
-        """0を跨ぐかどうかが順位を主張してよいかの線。
+    def test_case_resample_range_is_not_offered_as_a_significance_test(self):
+        """**順位判定に使える形で出さない。**
 
-        RSNA の実データがこの形だった。12ラベルでは平均 -0.062 でも区間が0を
-        跨ぎ、9ラベルへ絞ると +0.027 で跨がない。headline のほうが主張できない。
+        ここは以前 ci95 / ci_excludes_zero という名前で、0を跨ぐかどうかを
+        順位の根拠にしていた。ケースは標本抽出の単位ではないので誤りだった。
+        同じ差を複製するだけで幅が縮み、情報が増えないまま判定が反転する。
+        その反例をここで固定する。
         """
-        mixed_a = rec("A", {"c1": 0.5, "c2": 0.9, "c3": 0.5}, hib=True)
-        mixed_b = rec("B", {"c1": 0.9, "c2": 0.5, "c3": 0.5}, hib=True)
-        assert paired_diff([mixed_a, mixed_b], "A", "B")["ci_excludes_zero"] is False
+        a = rec("A", {"c%d" % i: 0.50 for i in range(12)}, hib=True)
+        b = rec("B", {"c%d" % i: 0.50 + (0.03 if i % 4 else -0.05)
+                      for i in range(12)}, hib=True)
+        one = paired_diff([a, b], "A", "B")
 
-        clear_a = rec("A", {"c%d" % i: 0.50 for i in range(8)}, hib=True)
-        clear_b = rec("B", {"c%d" % i: 0.60 for i in range(8)}, hib=True)
-        assert paired_diff([clear_a, clear_b], "A", "B")["ci_excludes_zero"] is True
+        # 同じ12個の差を5回複製する。情報は1つも増えていない。
+        a5 = rec("A", {"c%d_%d" % (i, k): 0.50
+                       for i in range(12) for k in range(5)}, hib=True)
+        b5 = rec("B", {"c%d_%d" % (i, k): 0.50 + (0.03 if i % 4 else -0.05)
+                       for i in range(12) for k in range(5)}, hib=True)
+        five = paired_diff([a5, b5], "A", "B")
 
-    def test_bootstrap_ci_absent_when_a_single_case_cannot_support_one(self):
+        assert five["mean"] == pytest.approx(one["mean"])       # 平均は同じ
+        w1 = one["case_resample_range"][1] - one["case_resample_range"][0]
+        w5 = five["case_resample_range"][1] - five["case_resample_range"][0]
+        assert w5 < w1 * 0.6      # 幅だけがケース数で縮む＝有意性の根拠にならない
+
+        # 誤用を招くフィールドを提供しないこと。注意書きは同梱すること。
+        assert "ci95" not in one and "ci_excludes_zero" not in one
+        assert "信頼区間ではない" in one["case_resample_caveat"]
+
+    def test_case_resample_range_absent_when_a_single_case_cannot_support_one(self):
         a = rec("A", {"c1": 0.2}, hib=True)
         b = rec("B", {"c1": 0.1}, hib=True)
-        d = paired_diff([a, b], "A", "B")
-        assert d["ci95"] is None and d["ci_excludes_zero"] is None
+        assert paired_diff([a, b], "A", "B")["case_resample_range"] is None
 
     def test_diff_definition_names_the_actual_subtraction(self):
         """引き算の向きを返り値が名乗る。
