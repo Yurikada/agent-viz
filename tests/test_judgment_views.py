@@ -37,6 +37,37 @@ class TestPairedDiff:
         assert d["candidate_wins"] == 1
         assert d["baseline_wins"] == 1
 
+    def test_diff_definition_names_the_actual_subtraction(self):
+        """引き算の向きを返り値が名乗る。
+
+        符号は「候補が良ければ負」に正規化しているので、**向きは指標で変わる**。
+        軸名やドキュメントに「候補 − 基準」と書いてあったため、AUC（大きいほど
+        良い）の比較で読み手が逆に解釈した。実際は基準 − 候補である。
+        """
+        lo_a = rec("A", {"c1": 0.20})           # 小さいほど良い
+        lo_b = rec("B", {"c1": 0.15})
+        lo = paired_diff([lo_a, lo_b], "A", "B")
+        assert lo["higher_is_better"] is False
+        assert lo["diff_definition"] == "候補 − 基準"
+        assert lo["diffs"]["c1"] == pytest.approx(0.15 - 0.20)
+
+        hi_a = rec("A", {"c1": 0.129}, hib=True)  # 大きいほど良い
+        hi_b = rec("B", {"c1": 0.966}, hib=True)
+        hi = paired_diff([hi_a, hi_b], "A", "B")
+        assert hi["higher_is_better"] is True
+        assert hi["diff_definition"] == "基準 − 候補"
+        assert hi["diffs"]["c1"] == pytest.approx(0.129 - 0.966)
+        # どちらの向きでも「負なら候補が良い」は保たれる
+        assert lo["diffs"]["c1"] < 0 and hi["diffs"]["c1"] < 0
+        assert lo["candidate_wins"] == 1 and hi["candidate_wins"] == 1
+
+    def test_figure_axis_matches_the_diff_definition(self):
+        """横軸の名前が実際の引き算と一致する（ここが嘘だと図が読めない）。"""
+        a = rec("A", {"c1": 0.129, "c2": 0.5}, hib=True)
+        b = rec("B", {"c1": 0.966, "c2": 0.4}, hib=True)
+        fig = paired_diff_figure([a, b], "A", "B")
+        assert fig.layout.xaxis.title.text.startswith("A − B")
+
     def test_cases_limits_the_aggregate_and_names_what_it_dropped(self):
         """集計を部分集合へ限れる。外したケースは必ず名前で返る。
 

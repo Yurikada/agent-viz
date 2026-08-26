@@ -107,8 +107,8 @@ _THEME_SCRIPT = """<script>
 </script>"""
 
 _PAIRED_SECTION = """<h2>4. 上位2試行の差（{a} → {b}）</h2>
-<p class="note">ヒートマップはケース内で正規化するため2試行の差が読めない。ここはケース単位の生の差。
-負なら候補が良い。{verdict}</p>
+<p class="note">ヒートマップはケース内で正規化するため2試行の差が読めない。ここはケース単位の差。
+負なら候補が良い（符号は指標の向きで正規化済み。実際の引き算は横軸を見る）。{verdict}</p>
 {chart}
 """
 
@@ -182,7 +182,8 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
         extras.append(
             f"<h2>指定ペアの差（{html.escape(baseline)} → "
             f"{html.escape(candidate)}）</h2>"
-            f"<p class='note'>ケース単位の生の差。負なら候補が良い。{verdict}</p>"
+            f"<p class='note'>ケース単位の差。負なら候補が良い"
+            f"（符号は指標の向きで正規化済み。実際の引き算は横軸を見る）。{verdict}</p>"
             + fig.to_html(full_html=False, include_plotlyjs=False)
         )
     if strata:
@@ -350,6 +351,12 @@ def paired_diff(records: list[TrialRecord], baseline: str, candidate: str,
 
     除外したケースは `excluded_cases` として必ず返す。黙って落とすと
     「全ケースを見た」と読めてしまい、それは順位の主張として不正確になる。
+
+    符号は「候補が良ければ負」に正規化する。読む側が指標の向きを気にせずに
+    済む代わりに、**引き算の向きが指標によって変わる**（hib なら基準 − 候補、
+    そうでなければ候補 − 基準）。向きを決め打ちされると大きいほど良い指標で
+    逆に読まれるので、`diff_definition` と `higher_is_better` を返り値に入れて
+    いる。図の横軸も同じ定義を名乗る。
     """
     by_name = {r.trial_name: r for r in records}
     for name in (baseline, candidate):
@@ -386,11 +393,18 @@ def paired_diff(records: list[TrialRecord], baseline: str, candidate: str,
     ordered = sorted(values)
     median = (ordered[n // 2] if n % 2
               else (ordered[n // 2 - 1] + ordered[n // 2]) / 2)
+    # 符号を正規化しているので、引き算の向きは指標の向きで変わる。これを返さないと
+    # 読み手が「候補 − 基準」と決め打ちして、大きいほど良い指標で逆に読む。
+    definition = "基準 − 候補" if hib else "候補 − 基準"
     return {
         "baseline": baseline,
         "candidate": candidate,
         "cases": shared,
         "diffs": diffs,
+        # diffs の中身が実際に何を引き算した値か。負なら候補が良いのは常に真だが、
+        # その負が「候補が大きい」なのか「候補が小さい」なのかはこれで決まる。
+        "higher_is_better": hib,
+        "diff_definition": definition,
         "mean": sum(values) / n,
         "median": median,
         "candidate_wins": wins,
@@ -456,7 +470,11 @@ def paired_diff_figure(records: list[TrialRecord], baseline: str, candidate: str
         barmode="overlay",
         height=max(320, 20 * len(ordered) + 160),
         margin=dict(l=90, r=20, t=56, b=40),
-        xaxis_title=f"{d['candidate']} − {d['baseline']}（負なら候補が良い）",
+        # 軸名に「候補 − 基準」と書くと、大きいほど良い指標で嘘になる（符号を
+        # 正規化しているため実際は基準 − 候補）。実際の引き算を名乗らせる。
+        xaxis_title=(("%s − %s" % (d["baseline"], d["candidate"])) if sign < 0
+                     else ("%s − %s" % (d["candidate"], d["baseline"])))
+        + "（負なら候補が良い。符号は指標の向きで正規化済み）",
         yaxis_title="case",
         showlegend=bool(exc),
         title=dict(text=head, font=dict(size=12)),

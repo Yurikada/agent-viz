@@ -229,10 +229,18 @@ def compare_trials(project: str, baseline: str, candidate: str,
     外したケースは excluded_cases に必ず入る。黙って落とすと「全ケースを見た」と
     読めてしまい、順位の主張として不正確になるため。
 
+    **符号は「候補が良ければ負」に正規化してある。**指標の向きを気にせず読める
+    ようにするためだが、その代わり**引き算の向きは指標によって変わる**。
+    大きいほど良い指標（AUC など）では diffs は `基準 − 候補`、
+    小さいほど良い指標（RMSE など）では `候補 − 基準` になる。
+    「候補 − 基準」と決め打ちすると前者で逆に読む。実際の向きは返り値の
+    `diff_definition` と `higher_is_better` が名乗るので、そちらを見る。
+
     Args:
         project: プロジェクト名（MLflow実験名）
         baseline: 基準側の試行名
-        candidate: 候補側の試行名（負の差は候補が良い）
+        candidate: 候補側の試行名（差が負なら候補が良い。引き算の向きは
+            diff_definition を見る）
         cases: 集計対象の case_id（カンマ区切り。空なら全ケース）
     """
     records, err = _project_records(project)
@@ -739,7 +747,10 @@ def build_app() -> gr.Blocks:
             "選んだのか、条件の違うケースを外したのかを読む側が区別できない。"
             "統計（平均・中央値・勝敗）は残したケースだけから出る。"
         )
-        paired = gr.Plot(label="候補 − 基準（負なら候補が良い）")
+        # 「候補 − 基準」と名乗らせない。符号は指標の向きで正規化しており、
+        # 大きいほど良い指標では実際の引き算は「基準 − 候補」になる。
+        # 実際の向きは図の横軸が名乗る。
+        paired = gr.Plot(label="ケース別の差（負なら候補が良い）")
 
         gr.Markdown(
             "### 決定の効き幅\n"
