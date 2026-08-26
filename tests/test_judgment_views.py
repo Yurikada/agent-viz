@@ -37,6 +37,40 @@ class TestPairedDiff:
         assert d["candidate_wins"] == 1
         assert d["baseline_wins"] == 1
 
+    def test_bootstrap_ci_brackets_the_mean_and_is_deterministic(self):
+        """差の信頼区間。勝敗と平均だけでは「本物か」に答えられない。
+
+        seed を固定するのは、同じ台帳から同じ区間が出ないと、区間が動いたのか
+        乱数が動いたのかを人間が区別できないため。
+        """
+        a = rec("A", {"c%d" % i: 0.5 for i in range(12)}, hib=True)
+        b = rec("B", {"c%d" % i: 0.5 + 0.01 * i for i in range(12)}, hib=True)
+        d1 = paired_diff([a, b], "A", "B")
+        d2 = paired_diff([a, b], "A", "B")
+        assert d1["ci95"] == d2["ci95"]                       # 決定的
+        assert d1["ci95"][0] <= d1["mean"] <= d1["ci95"][1]   # 平均を挟む
+        assert d1["ci_resamples_over"] == "cases"
+
+    def test_bootstrap_ci_says_when_it_crosses_zero(self):
+        """0を跨ぐかどうかが順位を主張してよいかの線。
+
+        RSNA の実データがこの形だった。12ラベルでは平均 -0.062 でも区間が0を
+        跨ぎ、9ラベルへ絞ると +0.027 で跨がない。headline のほうが主張できない。
+        """
+        mixed_a = rec("A", {"c1": 0.5, "c2": 0.9, "c3": 0.5}, hib=True)
+        mixed_b = rec("B", {"c1": 0.9, "c2": 0.5, "c3": 0.5}, hib=True)
+        assert paired_diff([mixed_a, mixed_b], "A", "B")["ci_excludes_zero"] is False
+
+        clear_a = rec("A", {"c%d" % i: 0.50 for i in range(8)}, hib=True)
+        clear_b = rec("B", {"c%d" % i: 0.60 for i in range(8)}, hib=True)
+        assert paired_diff([clear_a, clear_b], "A", "B")["ci_excludes_zero"] is True
+
+    def test_bootstrap_ci_absent_when_a_single_case_cannot_support_one(self):
+        a = rec("A", {"c1": 0.2}, hib=True)
+        b = rec("B", {"c1": 0.1}, hib=True)
+        d = paired_diff([a, b], "A", "B")
+        assert d["ci95"] is None and d["ci_excludes_zero"] is None
+
     def test_diff_definition_names_the_actual_subtraction(self):
         """引き算の向きを返り値が名乗る。
 

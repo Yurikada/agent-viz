@@ -51,11 +51,19 @@ class TrialLedger:
         record: TrialRecord,
         artifact_paths: tuple[str, ...] = (),
         report_html: str | None = None,
+        datasets: tuple = (),
     ) -> str:
         """1試行を記録して run_id を返す。
 
         report_html を渡すと report.html として保存され、
         MLflow UI のアーティファクトビューでインライン描画される。
+
+        datasets は (mlflow Dataset, context文字列) の並び。**どの入力で回した
+        試行なのかを機械が判定できるようにするための口である。** digest は
+        内容ハッシュなので、教師データを差し替えたのに同じだと思い込む、
+        あるいはその逆を、コメントの自然言語ではなく突き合わせで防げる。
+        RSNAでは run B と run C の違いが擬似ラベルの版そのものだったのに、
+        台帳には手書きのコメントしか残っていなかった。
         """
         record.validate()
         with mlflow.start_run(
@@ -65,6 +73,8 @@ class TrialLedger:
                 {k: _clip(v) for k, v in record.params.items()}
             )
             mlflow.log_metrics(record.metrics)
+            for ds, context in datasets:
+                mlflow.log_input(ds, context=context)
             mlflow.set_tags(
                 {
                     "agentviz.domain": record.domain,

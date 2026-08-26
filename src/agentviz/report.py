@@ -9,11 +9,46 @@
 from __future__ import annotations
 
 import html
+import random
 from pathlib import Path
 
 import plotly.graph_objects as go
 
 from .schema import TrialRecord
+
+# ペア・ブートストラップの既定。seed を固定するのは、同じ台帳から同じ区間が
+# 出ないと「区間が動いた」のか「乱数が動いた」のかを人間が区別できないため。
+BOOTSTRAP_RESAMPLES = 10000
+BOOTSTRAP_SEED = 0
+
+
+def _paired_bootstrap_ci(values: list, resamples: int = BOOTSTRAP_RESAMPLES,
+                         seed: int = BOOTSTRAP_SEED, alpha: float = 0.05):
+    """ケース単位の差からブートストラップ信頼区間を出す。
+
+    **何を再標本化しているかを取り違えないこと。**ここが数えているのは
+    「ケースの選び方が変わったら結論が変わるか」であって、各ケースのスコア
+    そのものの揺らぎではない。RSNAで言えば、12ラベルの引き直しに対する
+    頑健性を測っており、各ラベルを支える58 study の揺らぎ（±0.05〜0.06）は
+    含まない。study 単位の区間が要るなら予測値を台帳へ入れる必要がある。
+
+    条件つきの区間なので、対応のあるケースを丸ごと引き直す（paired）。
+    各条件の区間を別々に出して見比べるのは、対応を捨てるぶん鈍い。
+    """
+    n = len(values)
+    if n < 2:
+        return None
+    rng = random.Random(seed)
+    means = []
+    for _ in range(resamples):
+        s = 0.0
+        for _ in range(n):
+            s += values[rng.randrange(n)]
+        means.append(s / n)
+    means.sort()
+    lo = means[int(alpha / 2 * resamples)]
+    hi = means[min(resamples - 1, int((1 - alpha / 2) * resamples))]
+    return lo, hi
 
 _PAGE = """<!DOCTYPE html>
 <html lang="ja">
@@ -176,6 +211,9 @@ def build_report(records: list[TrialRecord], out_path: str | Path | None = None,
             # 何を外したかを本文にも書く。図の灰色バーと合わせて二重に見えるように。
             verdict += ("集計対象外 " + str(d["n_excluded"]) + " 件: "
                         + html.escape(", ".join(d["excluded_cases"])) + "。")
+        if d.get("ci95"):
+            verdict += ("差の95%%区間 [%+.4g, %+.4g]（ケースの引き直し。"
+                        "ケース内の標本誤差は含まない）。" % tuple(d["ci95"]))
         if not d["agrees"]:
             verdict += ("<strong>平均の符号とケース多数決が食い違っているため、"
                         "順位を主張できない。</strong>")
@@ -282,6 +320,9 @@ def _paired_section(records: list[TrialRecord], hib: bool) -> str:
         f"{d['candidate']} の {d['candidate_wins']}勝 {d['baseline_wins']}敗 "
         f"{d['ties']}分。"
     )
+    if d.get("ci95"):
+        verdict += ("差の95%%区間 [%+.4g, %+.4g]（ケースの引き直し。"
+                    "ケース内の標本誤差は含まない）。" % tuple(d["ci95"]))
     if not d["agrees"]:
         verdict += "<strong>平均の符号とケース多数決が食い違っているため、順位を主張できない。</strong>"
     return _PAIRED_SECTION.format(
@@ -393,6 +434,7 @@ def paired_diff(records: list[TrialRecord], baseline: str, candidate: str,
     ordered = sorted(values)
     median = (ordered[n // 2] if n % 2
               else (ordered[n // 2 - 1] + ordered[n // 2]) / 2)
+    ci = _paired_bootstrap_ci(values)
     # 符号を正規化しているので、引き算の向きは指標の向きで変わる。これを返さないと
     # 読み手が「候補 − 基準」と決め打ちして、大きいほど良い指標で逆に読む。
     definition = "基準 − 候補" if hib else "候補 − 基準"
@@ -416,6 +458,13 @@ def paired_diff(records: list[TrialRecord], baseline: str, candidate: str,
         "n_excluded": len(excluded),
         # 平均の符号と多数決の向きが食い違うか。食い違うなら順位を主張できない。
         "agrees": (sum(values) / n < 0) == (wins > losses),
+        # 差の95%信頼区間。**各条件の区間を見比べてはいけない**。順位の主張は
+        # 差の区間が0を跨ぐかで決める（対応を活かすぶん、条件別の区間より鋭い）。
+        "ci95": list(ci) if ci else None,
+        # 何を引き直した区間かを必ず名乗る。ケースを引き直しているのであって、
+        # 各ケースの標本（RSNAなら58 study）は引き直していない。
+        "ci_resamples_over": "cases",
+        "ci_excludes_zero": (ci[0] > 0 or ci[1] < 0) if ci else None,
     }
 
 
@@ -458,10 +507,19 @@ def paired_diff_figure(records: list[TrialRecord], baseline: str, candidate: str
             hovertemplate=("case=%{y}<br>差=%{x:.6g}"
                            "<br>集計対象外<extra></extra>"),
         ))
+    # 区間を先に敷いてから平均線を引く（帯が線を隠さないように）
+    if d.get("ci95"):
+        fig.add_vrect(x0=d["ci95"][0], x1=d["ci95"][1], line_width=0,
+                      fillcolor="#888", opacity=0.15, layer="below")
     fig.add_vline(x=d["mean"], line=dict(dash="dash", width=1, color="#444"))
     head = (f"平均 {d['mean']:+.6g} / 中央値 {d['median']:+.6g}"
             f" — 候補 {d['candidate_wins']}勝 {d['baseline_wins']}敗"
             f" {d['ties']}分（{d['n_cases']}ケース）")
+    if d.get("ci95"):
+        # 何を引き直した区間かを図にも書く。書かないと58 studyの誤差だと読まれる。
+        head += (f"<br>差の95%区間 [{d['ci95'][0]:+.4g}, {d['ci95'][1]:+.4g}]"
+                 f"（ケースを引き直したブートストラップ。ケース内の標本誤差は含まない）"
+                 + ("　0を跨がない" if d.get("ci_excludes_zero") else "　⚠ 0を跨ぐ"))
     if exc:
         head += f"　灰色 {len(exc)} 件は集計対象外: {', '.join(exc)}"
     if not d["agrees"]:
