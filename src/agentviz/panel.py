@@ -637,11 +637,28 @@ def _examples_view(project, ptr, records):
 
 def _load_view(project: str):
     if not project:
-        return ([], None, None, gr.update(value=None), gr.update(choices=[]),
-                gr.update(choices=[]), gr.update(choices=[]),
-                gr.update(choices=[]), None, None,
-                gr.update(choices=[], value=None), gr.update(choices=[], value=None),
-                None, "", [])
+        # 下の本経路と**同じ 17 個**を同じ順で返す。以前は 15 個しか返しておらず、
+        # project が空のまま「再読込」を押すと Gradio が 18 出力（project＋17）に対して
+        # 16 値しか受け取れず全欄エラーになっていた（2026-09-04 実測）。
+        return (
+            [],                                     # trials_df
+            None,                                   # heatmap
+            None,                                   # case_plot
+            gr.update(value=None),                  # case_df
+            gr.update(choices=[], value=[]),        # sel_trials
+            gr.update(choices=[], value=[]),        # sel_cases
+            gr.update(choices=[], value=None),      # cmp_a
+            gr.update(choices=[], value=None),      # cmp_b
+            gr.update(choices=[], value=[]),        # cmp_drop
+            None,                                   # paired
+            "",                                     # ptr_banner
+            None,                                   # leverage
+            gr.update(choices=[], value=None),      # hr_real
+            gr.update(choices=[], value=None),      # hr_oracle
+            None,                                   # hr_plot
+            "",                                     # examples_md
+            [],                                     # examples_df
+        )
     ledger = TrialLedger(project)
     records = ledger.fetch_trials(limit=VIEW_LIMIT)
     rows = [

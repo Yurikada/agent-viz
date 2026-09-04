@@ -195,3 +195,12 @@ UIのドロップダウン選択が反映されない環境では「再読込」
 - run alias（同一測定を複数の決定文脈から参照。試行の流用が可視性を壊した教訓から）
 - pahcer形式アダプタ（実物の出力が手に入ったときに追加）
 - レポートのサイズ最適化（Plotly同梱で約4.9MB/枚。エージェントの読み取りには支障なしと実測済み）
+
+## 時系列ダッシュボード（2026-09-04）
+
+`agentviz.timeseries.build_timeseries(spec, out_path)` — 条件×時系列（中央値＋帯）の比較ページ。
+kaggriculture の「本番56試合の再戦」計装から一般化した。横軸は day / epoch / 窓など任意の整数、
+セクション→パネル→系列の仕様 dict を渡すと、KPI・小さな多重パネル・凡例・端ラベル・ホバー・表・所見を持つ
+自己完結 HTML を返す。**Plotly を同梱しない**（インライン SVG を JS で描く）ので 1ページ 30〜200KB。
+仕様の形は `timeseries.py` の docstring にある。使用例: `Kaggle/kaggriculture/79_live_ts_page.py`
+（集計 JSON → 仕様 → HTML）。`validate_spec` が系列長・帯の形・表の列数の不一致を描く前に止める。

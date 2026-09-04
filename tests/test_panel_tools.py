@@ -108,3 +108,11 @@ class TestListMetric:
         assert "no record has metric" in out["error"]
         assert "cv_mean" in out["metrics"]
         assert "pred" in out["metrics"]
+
+
+def test_load_view_empty_project_returns_all_view_outputs():
+    """project が空でも本経路と同じ個数（17 = view_outputs の長さ）を返す。
+    15 個だった頃は「再読込」で全欄エラーになった（2026-09-04）。"""
+    from agentviz import panel
+    assert len(panel._load_view("")) == 17
+    assert len(panel._load_view(None)) == 17
