@@ -1,10 +1,16 @@
 # agent-viz
 
+ML実験の試行・ケース別スコア・判断の根拠を、人間とAIエージェントが同じ画面で確認するPythonツール。
+
+**入口:** [セットアップと合成デモ](#使い方) · [判断ビュー](#判断ビュー実装済み) · [時系列ダッシュボード](#時系列ダッシュボード2026-09-04)
+
+合成デモは個人の実験ログなしで動きます。公開版の構成は [pyproject.toml](pyproject.toml) と [src/agentviz/](src/agentviz/) を参照してください。
+
 人間とAIエージェントの意思疎通を、チャットからビジュアル（グラフ・樹形図・ヒートマップ・フローチャート）へ拡張する継続資産。Kaggle / AtCoder Heuristic / トレードモデル開発で共用する。
 
 ## 構成方針（2026-08-24 調査に基づく）
 
-- **記録の背骨 = MLflow**（ローカル file store）。エージェントが書き、人間は `mlflow ui` で見る
+- **記録の背骨 = MLflow**（ローカルSQLiteバックエンド）。エージェントが書き、人間は `mlflow ui` で見る
 - **カスタム図 = 自己完結HTML**（Plotly）。MLflow のアーティファクトビューでインライン描画される
 - 自前で持つのは「共通試行台帳スキーマ」「レポート部品」「ドメインアダプタ」の薄い層だけ
 
@@ -18,21 +24,37 @@
 
 ## 使い方
 
+Python 3.10以上。cloneしたリポジトリ直下で実行します。
+
 ```powershell
-# セットアップ
-.venv\Scripts\python.exe -m pip install -e .[dev]
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,panel]"
+
+# HTMLだけを生成する。実験ストアには記録しない
+.\.venv\Scripts\python.exe demo\generate_demo.py --no-log
+# 生成された demo/out/report.html をブラウザで開く
 
 # テスト
-.venv\Scripts\python.exe -m pytest
-
-# デモ（合成AHCデータで台帳→レポート→MLflow記録）
-.venv\Scripts\python.exe demo\generate_demo.py
-
-# UI（共有ストアを表示）
-.venv\Scripts\python.exe -m mlflow ui --backend-store-uri "<store path>"
+.\.venv\Scripts\python.exe -m pytest
 ```
 
-既定ストアは `%AGENTVIZ_STORE%`、未設定なら `~\dev\Projects\agent-viz\store`。
+パネルを使わない場合は `.[dev]` だけでインストールできます。macOS/Linuxでは
+`.venv/Scripts/python.exe` を `.venv/bin/python` に置き換えてください。
+
+台帳への記録とパネルを試す場合:
+
+```powershell
+$env:AGENTVIZ_STORE = Join-Path (Get-Location).Path "store"
+.\.venv\Scripts\python.exe demo\generate_demo.py
+.\.venv\Scripts\python.exe -m agentviz.panel
+```
+
+パネルは `http://127.0.0.1:7861`。記録デモは実行ごとにrunを追加するため、
+表示だけ確認する繰り返し実行には `--no-log` を使います。
+
+MLflow UIを使う場合は、記録デモの末尾に出る `tracking -> sqlite:///.../mlflow.db`
+のURI部分を `mlflow ui --backend-store-uri "<表示されたSQLite URI>"` に渡します。
+保存先は `AGENTVIZ_STORE`、未設定時は `~/dev/Projects/agent-viz/store` です。
 
 ## Phase 1（実装済み）
 
