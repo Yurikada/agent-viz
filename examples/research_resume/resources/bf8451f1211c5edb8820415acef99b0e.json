@@ -1,0 +1,24 @@
+{
+  "project": "sample",
+  "id": "bf8451f1211c5edb8820415acef99b0e",
+  "schema": "sample-reading/v1",
+  "version": 2,
+  "digest": "c045f1231b2e32f9436b9159c6b2d4339fb506c9e4bd64abdc1bf55d5ad653a2",
+  "payload": {
+    "reading": {
+      "count": 9
+    },
+    "edge": {
+      "id": "repeatability-samples",
+      "from": "repeatability",
+      "to": "sample-set",
+      "relation": "supports"
+    },
+    "challenge_edge": {
+      "id": "sample-counterexample",
+      "from": "sample-set",
+      "to": "always-uniform",
+      "relation": "challenges"
+    }
+  }
+}

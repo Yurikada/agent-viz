@@ -12,6 +12,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 panel = ["gradio[mcp]>=5"]
+research = ["mcp>=1.29,<2"]
+
+[project.scripts]
+agentviz-research = "agentviz.research_resume_io:main"
+agentviz-research-server = "agentviz.research_resume_server:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -19,6 +24,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+agentviz = ["research_resume_assets/*.html", "research_resume_assets/*.css", "research_resume_assets/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
