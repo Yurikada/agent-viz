@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>研究の再開情報 | AgentViz</title>
+  <link rel="stylesheet" href="./resume.css">
+  <script src="./resume.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">再開情報へ移動</a>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <span class="brand">AgentViz</span>
+      <div class="appearance">
+        <label for="theme">配色</label>
+        <select id="theme">
+          <option value="system">システム</option>
+          <option value="light">ライト</option>
+          <option value="dark">ダーク</option>
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="shell main" aria-busy="true">
+    <header class="page-header">
+      <h1>研究の再開情報</h1>
+      <form id="controls" class="controls" method="get">
+        <div class="field">
+          <label for="issue">課題</label>
+          <select id="issue" name="issue" disabled>
+            <option value="">課題を読み込んでいます</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="edition">参照版</label>
+          <select id="edition" name="edition">
+            <option value="">最新の保存版</option>
+          </select>
+        </div>
+        <button id="lookup" class="button" type="submit" disabled>参照</button>
+      </form>
+    </header>
+
+    <p id="status" class="notice" role="status" aria-live="polite">固定資料を読み込んでいます。</p>
+    <noscript>
+      <p class="notice">画面で版や根拠を切り替えるにはJavaScriptが必要です。<a href="/api/issues">課題一覧のJSON</a>を開けます。</p>
+    </noscript>
+
+    <article id="record" hidden>
+      <header class="record-header">
+        <div>
+          <div id="record-identity" class="identity"></div>
+          <p id="observation-time" class="observation-time"></p>
+        </div>
+        <nav class="record-actions" aria-label="表示中の保存版">
+          <a id="permalink" hidden>固定リンク</a>
+          <a id="record-json" hidden>同じ版のJSON</a>
+        </nav>
+      </header>
+
+      <div class="workspace">
+        <div class="reading">
+          <section class="panel summary-panel" aria-labelledby="summary-heading">
+            <h2 id="summary-heading">改訂理由と現在地</h2>
+            <p id="summary"></p>
+            <button type="button" id="previous-edition" class="inline-button" hidden></button>
+          </section>
+          <section class="panel" aria-labelledby="observations-heading">
+            <h2 id="observations-heading">観測と解釈</h2>
+            <ul id="observations" class="fact-list"></ul>
+          </section>
+          <section class="panel" aria-labelledby="held-heading">
+            <h2 id="held-heading">判定保留と未確認</h2>
+            <ul id="held-facts" class="fact-list"></ul>
+          </section>
+          <section class="panel decision-panel" aria-labelledby="decision-heading">
+            <h2 id="decision-heading">次の判断を変える条件</h2>
+            <p id="next-condition"></p>
+            <ul id="decisions" class="fact-list" hidden></ul>
+            <section id="candidates" class="candidates" aria-labelledby="candidates-heading" hidden>
+              <h3 id="candidates-heading">次の実験候補</h3>
+              <p id="candidate-authority" class="candidate-authority"></p>
+              <ul id="candidate-list" class="fact-list"></ul>
+            </section>
+          </section>
+        </div>
+
+        <aside class="evidence-panel panel" aria-labelledby="evidence-heading">
+          <h2 id="evidence-heading">固定根拠</h2>
+          <ul id="evidence-list" class="evidence-list"></ul>
+          <section id="evidence-detail" class="evidence-detail" aria-labelledby="detail-heading" tabindex="-1" hidden>
+            <header class="detail-header">
+              <h3 id="detail-heading">根拠の版と参照箇所</h3>
+              <button type="button" id="close-evidence" class="inline-button">閉じる</button>
+            </header>
+            <p id="detail-status" role="status" aria-live="polite"></p>
+            <div id="detail-body"></div>
+          </section>
+        </aside>
+      </div>
+    </article>
+  </main>
+</body>
+</html>

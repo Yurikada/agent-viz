@@ -1,0 +1,62 @@
+{
+  "project": "sample",
+  "id": "7c04cdfeb5c29ac6fa72121281c5b6f7",
+  "schema": "research-candidate-routes-proposal/v1",
+  "version": 1,
+  "digest": "21427fab80573a7af089535e4b9c732706dfcc2a79896bf724410926db0f183b",
+  "payload": {
+    "schema_version": 1,
+    "status": "isolated_navigation_pilot",
+    "entrypoints": {
+      "current_state": {
+        "label": "current_state",
+        "question": "Which check should be proposed?",
+        "action": "List candidates",
+        "expected_input": "Starting node ID"
+      },
+      "idea": {
+        "label": "idea",
+        "question": "Which check should be proposed?",
+        "action": "List candidates",
+        "expected_input": "Starting node ID"
+      },
+      "goal": {
+        "label": "goal",
+        "question": "Which check should be proposed?",
+        "action": "List candidates",
+        "expected_input": "Starting node ID"
+      }
+    },
+    "references": {},
+    "nodes": {
+      "sample-set": {
+        "kind": "observation",
+        "status": "observed",
+        "study": "sample",
+        "title": "Sample set",
+        "detail": "Nine synthetic observations",
+        "research_record": "DEMO-1",
+        "reference_ids": []
+      }
+    },
+    "candidates": {
+      "repeat-check": {
+        "title": "Repeat the check",
+        "study": "sample",
+        "status": "proposed",
+        "test": "Compare a second sample set",
+        "decision_rule": "Use the count from the same fixture",
+        "cost_status": "unestimated",
+        "linear_issue": "DEMO-1",
+        "reference_ids": []
+      }
+    },
+    "edges": [
+      {
+        "from": "sample-set",
+        "to": "repeat-check",
+        "type": "motivates"
+      }
+    ]
+  }
+}

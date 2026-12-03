@@ -1,0 +1,110 @@
+{
+  "schema": "agentviz-research-resume-catalog/v1",
+  "issues": {
+    "DEMO-1": [
+      {
+        "edition": 1,
+        "observed_at": "2025-01-01T10:00:00+00:00",
+        "summary": "Three synthetic samples were saved",
+        "next_condition": "Add nine synthetic observations",
+        "facts": [
+          {
+            "kind": "observation",
+            "text": "The initial sample count is three",
+            "evidence": [
+              "count"
+            ]
+          }
+        ],
+        "evidence": {
+          "count": {
+            "source": {
+              "project": "sample",
+              "resource_id": "0bb503864ab09ec2277d8eb5d54c865d",
+              "schema": "sample-reading/v1",
+              "version": 1,
+              "digest": "d226f040e78162b92dc0e2d80b0eea0680518b3f97f3ff7a03ceb930437b6bde"
+            },
+            "pointer": "/reading/count"
+          }
+        }
+      },
+      {
+        "edition": 2,
+        "previous_edition": 1,
+        "observed_at": "2025-01-02T10:00:00+00:00",
+        "summary": "The synthetic follow-up counted nine samples",
+        "next_condition": "Repeat the count independently",
+        "facts": [
+          {
+            "kind": "observation",
+            "text": "The follow-up sample count is nine",
+            "evidence": [
+              "count",
+              "relation"
+            ]
+          },
+          {
+            "kind": "unconfirmed",
+            "text": "An independent check is still pending",
+            "evidence": []
+          }
+        ],
+        "evidence": {
+          "count": {
+            "source": {
+              "project": "sample",
+              "resource_id": "bf8451f1211c5edb8820415acef99b0e",
+              "schema": "sample-reading/v1",
+              "version": 2,
+              "digest": "ac955e27d7f766b309c6d4b13a597978225110c5fb1171c8740de9115bf5f9af"
+            },
+            "pointer": "/reading/count"
+          },
+          "relation": {
+            "source": {
+              "project": "sample",
+              "resource_id": "bf8451f1211c5edb8820415acef99b0e",
+              "schema": "sample-reading/v1",
+              "version": 2,
+              "digest": "ac955e27d7f766b309c6d4b13a597978225110c5fb1171c8740de9115bf5f9af"
+            },
+            "pointer": "/reading/count",
+            "relationship": {
+              "id": "repeatability-samples",
+              "from": "repeatability",
+              "to": "sample-set",
+              "relation": "supports",
+              "pointer": "/edge"
+            }
+          },
+          "routes": {
+            "source": {
+              "project": "sample",
+              "resource_id": "7c04cdfeb5c29ac6fa72121281c5b6f7",
+              "schema": "research-candidate-routes-proposal/v1",
+              "version": 1,
+              "digest": "21427fab80573a7af089535e4b9c732706dfcc2a79896bf724410926db0f183b"
+            },
+            "pointer": "/nodes/sample-set"
+          },
+          "decision": {
+            "source": {
+              "project": "sample",
+              "resource_id": "7c04cdfeb5c29ac6fa72121281c5b6f7",
+              "schema": "research-candidate-routes-proposal/v1",
+              "version": 1,
+              "digest": "21427fab80573a7af089535e4b9c732706dfcc2a79896bf724410926db0f183b"
+            },
+            "pointer": "/candidates/repeat-check/decision_rule"
+          }
+        },
+        "candidate_route": {
+          "evidence_key": "routes",
+          "start": "current_state",
+          "id": "sample-set"
+        }
+      }
+    ]
+  }
+}

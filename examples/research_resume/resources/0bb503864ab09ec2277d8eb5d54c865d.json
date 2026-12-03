@@ -1,0 +1,12 @@
+{
+  "project": "sample",
+  "id": "0bb503864ab09ec2277d8eb5d54c865d",
+  "schema": "sample-reading/v1",
+  "version": 1,
+  "digest": "d226f040e78162b92dc0e2d80b0eea0680518b3f97f3ff7a03ceb930437b6bde",
+  "payload": {
+    "reading": {
+      "count": 3
+    }
+  }
+}

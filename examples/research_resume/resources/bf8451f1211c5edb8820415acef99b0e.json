@@ -1,0 +1,18 @@
+{
+  "project": "sample",
+  "id": "bf8451f1211c5edb8820415acef99b0e",
+  "schema": "sample-reading/v1",
+  "version": 2,
+  "digest": "ac955e27d7f766b309c6d4b13a597978225110c5fb1171c8740de9115bf5f9af",
+  "payload": {
+    "reading": {
+      "count": 9
+    },
+    "edge": {
+      "id": "repeatability-samples",
+      "from": "repeatability",
+      "to": "sample-set",
+      "relation": "supports"
+    }
+  }
+}
