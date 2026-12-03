@@ -50,6 +50,13 @@ def test_example_cli_pins_exact_edition_and_stages_history(tmp_path):
     assert exported.returncode == checked.returncode == 0
     assert json.loads(exported.stdout) == json.loads(checked.stdout)
     assert json.loads(checked.stdout)["editions"] == [1, 2]
+    projection = json.loads((output / "projection.json").read_text(encoding="utf-8"))
+    relations = {row["edge"]["id"]: row for row in projection["relations"]}
+    support = relations["repeatability-samples"]
+    challenge = relations["sample-counterexample"]
+    assert support["source"] == challenge["source"] == body["evidence"]["count"]["source"]
+    assert support["discourse"]["direction"] == "reverse-reference"
+    assert challenge["discourse"]["direction"] == "same"
 
 
 def test_cli_has_no_default_catalog_or_data_source(tmp_path):
@@ -78,6 +85,7 @@ def test_stdio_uses_same_catalog_and_exposes_only_read_tools(tmp_path):
                 await client.initialize()
                 tools = await client.list_tools()
                 assert {tool.name for tool in tools.tools} == {"research_resume", "research_evidence"}
+                assert all(tool.annotations.readOnlyHint and not tool.annotations.openWorldHint for tool in tools.tools)
                 request = {"issue": "DEMO-1", "edition": 2}
                 summary = await client.call_tool("research_resume", request)
                 detail = await client.call_tool("research_evidence", {**request, "key": "relation"})

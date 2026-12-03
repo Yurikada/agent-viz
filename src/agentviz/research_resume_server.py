@@ -100,21 +100,22 @@ def make_server(catalog, reader, port=0):
 
 def make_mcp(catalog, reader):
     from mcp.server.fastmcp import FastMCP
-    from mcp.types import CallToolResult, TextContent
+    from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
     mcp = FastMCP("agentviz-research-resume")
+    read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
     def response(body):
         return CallToolResult(
             content=[TextContent(type="text", text=canonical(body))], structuredContent=body,
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=read_only)
     def research_resume(issue: str, edition: int | None = None) -> CallToolResult:
         """Get short research restart context, frozen source pins and unresolved questions."""
         return response(resume_view(catalog, issue, reader, edition=edition))
 
-    @mcp.tool()
+    @mcp.tool(annotations=read_only)
     def research_evidence(issue: str, key: str, edition: int | None = None) -> CallToolResult:
         """Read an evidence pointer listed by research_resume, with its exact edition and relation."""
         return response(core.evidence(catalog, issue, key, reader, edition=edition))

@@ -8,6 +8,7 @@ import re
 
 
 CATALOG_SCHEMA = "agentviz-research-resume-catalog/v1"
+CLAIM_TO_EVIDENCE = "claim_to_evidence"
 _SHA = re.compile(r"[0-9a-f]{64}")
 _RESOURCE_ID = re.compile(r"[0-9a-f]{32}")
 _ISSUE = re.compile(r"[A-Z][A-Z0-9]*-[1-9][0-9]*")
@@ -94,10 +95,13 @@ def _validate_reference(item):
     _pointer_tokens(item["pointer"])
     if "relationship" in item:
         edge = item["relationship"]
-        _need(_object(edge, {"from", "to", "relation", "pointer"}, {"id"}) and
+        _need(_object(edge, {"from", "to", "relation", "pointer"}, {"id", "reference_direction"}) and
               ("id" not in edge or _matches(edge["id"], _KEY)) and
               all(_matches(edge[field], _KEY) for field in ("from", "to", "relation")),
               "invalid_catalog", "根拠の関係の指定が不正です。")
+        if "reference_direction" in edge:
+            _need(edge["reference_direction"] == CLAIM_TO_EVIDENCE and edge["relation"] in {"supports", "challenges"},
+                  "invalid_catalog", "根拠の関係の方向規約が不正です。")
         _pointer_tokens(edge["pointer"])
 
 
@@ -222,7 +226,9 @@ def _load_source(source, read_resource, cache):
 
 def _relationship(document, expected):
     actual = _pointer_value(document, expected["pointer"])
-    _need(isinstance(actual, dict) and all(actual.get(key) == value for key, value in expected.items() if key != "pointer"),
+    # The catalog declares the projection convention. The pinned document supplies the raw edge.
+    _need(isinstance(actual, dict) and all(actual.get(key) == value for key, value in expected.items()
+                                           if key not in {"pointer", "reference_direction"}),
           "relationship_mismatch", "固定版の関係のID、向き、種類が一致しません。")
     return {**expected, **{key: actual[key] for key in ("id", "label", "rationale") if _text(actual.get(key))}}
 

@@ -69,6 +69,16 @@ class Reader:
         return self.data[resource_id]
 
 
+@pytest.mark.parametrize("direction", ["forward", "evidence_to_claim", None])
+def test_direction_convention_must_be_explicit_opt_in(study, direction):
+    catalog, rows = study
+    entry = catalog["issues"][ISSUE][0]
+    entry["evidence"]["edge"]["relationship"]["reference_direction"] = direction
+    reader = Reader(rows)
+    assert resume(catalog, ISSUE, reader)["reason"]["code"] == "invalid_catalog"
+    assert reader.calls == []
+
+
 def test_resume_shares_one_verified_source_without_writing(study):
     catalog, rows = study
     original = deepcopy((catalog, rows))

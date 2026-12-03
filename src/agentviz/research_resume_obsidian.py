@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from .research_resume import resume
+from .research_resume import CLAIM_TO_EVIDENCE, resume
 
 
 _NAMESPACE = uuid5(NAMESPACE_URL, "urn:agentviz:research-resume:obsidian:v1")
@@ -102,6 +102,8 @@ def _relation_rows(records):
                 "destination_node": _uuid("node", *anchor, edge["to"]),
                 "type_id": "relation_resume_" + _uuid("type", edge["relation"]).replace("-", ""),
             })
+            if row["edge"].get("reference_direction") != edge.get("reference_direction"):
+                raise ValueError("同じ固定関係に異なる方向規約が指定されています")
             related = {other for fact in record["facts"] if key in fact["evidence"] for other in fact["evidence"] if other != key}
             row["citations"].append({
                 "edition": record["edition"], "evidence_key": key, "pointer": evidence["pointer"],
@@ -110,14 +112,14 @@ def _relation_rows(records):
             })
     for row in rows.values():
         kind = row["edge"]["relation"]
-        labels = _REFERENCE_RELATIONS.get(kind)
-        if labels:
+        labels = _REFERENCE_RELATIONS.get(kind, (kind, f"{kind}（逆参照）"))
+        reverse = row["edge"].get("reference_direction") == CLAIM_TO_EVIDENCE
+        if reverse:
             origin, target = row["destination_node"], row["source_node"]
         else:
             origin, target = row["source_node"], row["destination_node"]
-            labels = kind, f"{kind}（逆参照）"
         row["discourse"] = {"source": origin, "destination": target, "label": labels[0], "complement": labels[1],
-                            "direction": "reverse-reference" if kind in _REFERENCE_RELATIONS else "same"}
+                            "direction": "reverse-reference" if reverse else "same"}
     return list(rows.values())
 
 
@@ -222,7 +224,7 @@ def history_projection(catalog, issue, reader):
         f"# {issue} 研究再開の隔離表示\n\n"
         + " · ".join(edition_links + [f"[履歴Canvas]({canvas_file})"]) + "\n\n"
         "`projection.json` に固定版と関係の照合先があります。Canvasの「版の移動」は画面の移動です。"
-        "Canvasの研究関係は固定資料の参照方向を表示します。Discourseでは支持・非支持を根拠から主張へ向けます。"
+        "Canvasの研究関係は固定資料の参照方向を表示します。Discourseでは明示された主張→根拠の参照だけを反転します。"
         "`projection.json` と端点ノートに固定資料の元の端点・種類を保持します。\n\n"
         "`discourse-schema.json` と `Discourse` は型設定を確認するための投影です。"
         "プラグイン設定の取込み、同期、実機の表示確認はこの出力操作の範囲外です。\n"

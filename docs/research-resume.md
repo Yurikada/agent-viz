@@ -39,7 +39,7 @@ python -m pip install '.[research-resume]'
 
 `--catalog` は `agentviz-research-resume-catalog/v1` のJSONを受け取ります。`issues` は課題IDから保存版の配列への対応です。各版は `edition`、`observed_at`、`summary`、`next_condition`、`facts`、`evidence` を持ちます。直前の版を指す `previous_edition` と、候補表示用の `candidate_route` を追加できます。
 
-`evidence` の各キーは `source` と JSON Pointer の `pointer` を持ちます。`source` の必須項目は `project`、`resource_id`（32桁の小文字16進）、`schema`、`version`（正の整数）、`digest` です。`relationship` を指定する場合は `pointer`、`from`、`to`、`relation` と、必要に応じて `id` を記録します。
+`evidence` の各キーは `source` と JSON Pointer の `pointer` を持ちます。`source` の必須項目は `project`、`resource_id`（32桁の小文字16進）、`schema`、`version`（正の整数）、`digest` です。`relationship` を指定する場合は `pointer`、`from`、`to`、`relation` と、必要に応じて `id` を記録します。参照元が `supports` または `challenges` を主張→根拠の参照として保存している場合に限り、カタログの関係に `"reference_direction": "claim_to_evidence"` を指定できます。これは投影時の指定です。固定資料の端点やSHA-256は元の値を保持します。
 
 - `--fixed-dir` はカタログに列挙した資料の `<resource_id>.json` を指定されたディレクトリから読みます。資料JSONは `id`、`project`、`schema`、`payload`、`digest` と、記録済みであれば `version` を持ちます。`digest` は順序を揃えた UTF-8 JSON の `payload` に対する SHA-256 です。形式は[合成資料](../examples/research_resume/resources/)を参照してください。
 - `--archive` は、カタログに `archive_path` と `archive_sha256` を持つ書き出し資料を読みます。相対パスは指定したディレクトリの配下に限定されます。文書エンベロープの `document_sha256` は内部JSONのUTF-8バイトを照合します。
@@ -54,4 +54,4 @@ agentviz-research-resume --catalog examples/research_resume/catalog.json --fixed
 agentviz-research-resume --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources verify-history DEMO-1 ./resume-preview
 ```
 
-書き出し先は既存Vaultの外側にある新規ディレクトリです。Markdown、Canvas、Discourseの比較用JSONに、元の版・参照・関係を残します。Canvasは登録元の参照方向を保ちます。Discourse用の `supports` / `challenges` は、根拠から主張への意味方向を別に記録します。再照合で、出力ファイルの改変や取り違えを検出できます。Discourseへのインポートや同期は利用者が別途検討する操作です。
+書き出し先は既存Vaultの外側にある新規ディレクトリです。Markdown、Canvas、Discourseの比較用JSONに、元の版・参照・関係を残します。Canvasは元の端点順を保持します。Discourseも既定では元の端点順を保持し、カタログで `claim_to_evidence` と明示した関係だけを根拠→主張に反転します。再照合で、出力ファイルの改変や取り違えを検出できます。Discourseへのインポートや同期は利用者が別途検討する操作です。

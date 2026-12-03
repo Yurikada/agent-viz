@@ -122,7 +122,8 @@ def test_three_editions_have_only_adjacent_navigation_and_shared_edges_once(tmp_
     assert verify_history(catalog, "DEMO-1", reader, root) == receipt
 
 
-def test_support_and_challenge_reverse_only_the_discourse_direction(tmp_path):
+@pytest.mark.parametrize("opt_in", [False, True])
+def test_support_and_challenge_follow_the_declared_direction(tmp_path, opt_in):
     catalog, rows = _fixed_records()
     test_id = "c" * 32
     result = {"comparison": {"sample_count": 9, "difference_count": 2}}
@@ -135,12 +136,15 @@ def test_support_and_challenge_reverse_only_the_discourse_direction(tmp_path):
     for edition, (claim, relation) in zip(editions, decisions):
         evidence = edition["evidence"]
         item = evidence["known"]
-        edge = {"id": f"{claim}--{relation}--step", "from": claim, "to": "step", "relation": relation}
+        origin, target = (claim, "step") if opt_in else ("step", claim)
+        edge = {"id": f"{claim}--{relation}--step", "from": origin, "to": target, "relation": relation}
         doc = {"edge": edge}
         checksum = sha256(json.dumps(doc, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         rows[item["source"]["resource_id"]].update(digest=checksum, payload=doc)
         item["source"]["digest"] = checksum
         item["relationship"] = {**edge, "pointer": "/edge"}
+        if opt_in:
+            item["relationship"]["reference_direction"] = "claim_to_evidence"
         evidence["step"] = {"source": pin, "pointer": "/comparison"}
         edition["facts"][0]["evidence"].append("step")
 
@@ -162,10 +166,14 @@ def test_support_and_challenge_reverse_only_the_discourse_direction(tmp_path):
         relation = raw_relations["relations"][row["id"]]
         legacy = row["edge"]
         assert arrow["label"] == legacy["relation"]
-        assert (relation["source"], relation["destination"]) == (arrow["toNode"], arrow["fromNode"])
+        original = (arrow["fromNode"], arrow["toNode"])
+        assert (relation["source"], relation["destination"]) == (original[::-1] if opt_in else original)
+        assert 'agentviz_graph_node: "step"' in (root / notes[relation["source"]]).read_text(encoding="utf-8")
+        edition = row["citations"][0]["edition"]
+        fixed = editions[edition - 1]["evidence"]["known"]["source"]
+        assert row["source"] == {**fixed, "version_verification": "matched"}
         assert row["citations"][0]["related_evidence"][0]["source"]["resource_id"] == test_id
         assert row["citations"][0]["related_evidence"][0]["pointer"] == "/comparison"
-        edition = row["citations"][0]["edition"]
         for endpoint, endpoint_id in (("from", arrow["fromNode"]), ("to", arrow["toNode"])):
             note = (root / notes[endpoint_id]).read_text(encoding="utf-8")
             assert f'agentviz_graph_node: "{legacy[endpoint]}"' in note
@@ -174,7 +182,27 @@ def test_support_and_challenge_reverse_only_the_discourse_direction(tmp_path):
             assert f"[v{edition} step](../DEMO-1-v{edition}.md#step)" in note
 
     row_id = index["relations"][0]["id"]
-    raw_relations["relations"][row_id].update(source=arrows[row_id]["fromNode"], destination=arrows[row_id]["toNode"])
+    rel = raw_relations["relations"][row_id]
+    rel["source"], rel["destination"] = rel["destination"], rel["source"]
     (root / "relations.json").write_text(json.dumps(raw_relations), encoding="utf-8")
     with pytest.raises(ValueError, match="relations.json"):
         verify_history(catalog, "DEMO-1", reader, root)
+
+
+def test_history_refuses_conflicting_conventions_for_one_fixed_edge(tmp_path):
+    catalog, rows = _fixed_records()
+    original = catalog["issues"]["DEMO-1"][0]
+    row = rows["1" * 32]
+    row["payload"]["edge"]["relation"] = "supports"
+    row["digest"] = sha256(json.dumps(row["payload"], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    ref = original["evidence"]["known"]
+    ref["source"]["digest"] = row["digest"]
+    ref["relationship"]["relation"] = "supports"
+    revised = deepcopy(original)
+    revised.update(edition=2, previous_edition=1)
+    revised["evidence"]["known"]["relationship"]["reference_direction"] = "claim_to_evidence"
+    catalog["issues"]["DEMO-1"] = [original, revised]
+    output = tmp_path / "preview"
+    with pytest.raises(ValueError, match="同じ固定関係"):
+        export_history(catalog, "DEMO-1", lambda project, resource: rows[resource], output)
+    assert not output.exists()
