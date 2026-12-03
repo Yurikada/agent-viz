@@ -30,7 +30,7 @@ def _cli(cwd, *arguments):
 
 
 def test_example_cli_pins_exact_edition_and_stages_history(tmp_path):
-    summary = _cli(tmp_path, "resume", "DEMO-1")
+    summary = _cli(tmp_path, "summary", "DEMO-1")
     assert summary.returncode == 0, summary.stderr
     body = json.loads(summary.stdout)
     assert body["edition"] == 2 and body["previous_edition"] == 1
@@ -40,7 +40,7 @@ def test_example_cli_pins_exact_edition_and_stages_history(tmp_path):
 
     old = _cli(tmp_path, "evidence", "DEMO-1", "count", "--edition", "1")
     assert old.returncode == 0 and json.loads(old.stdout)["value"] == 3
-    missing = _cli(tmp_path, "resume", "DEMO-1", "--edition", "99")
+    missing = _cli(tmp_path, "summary", "DEMO-1", "--edition", "99")
     assert missing.returncode == 2
     assert json.loads(missing.stdout)["reason"]["code"] == "edition_unavailable"
 
@@ -62,7 +62,7 @@ def test_example_cli_pins_exact_edition_and_stages_history(tmp_path):
 def test_cli_has_no_default_catalog_or_data_source(tmp_path):
     for options, expected_message in [([], "--catalog"), (OPTIONS[:2], "--fixed-dir")]:
         result = subprocess.run(
-            [sys.executable, "-X", "utf8", "-m", "agentviz.research_resume_io", *options, "resume", "DEMO-1"],
+            [sys.executable, "-X", "utf8", "-m", "agentviz.research_resume_io", *options, "summary", "DEMO-1"],
             cwd=tmp_path, capture_output=True, encoding="utf-8", timeout=15, check=False,
         )
         assert result.returncode == 2 and expected_message in result.stderr
@@ -76,7 +76,7 @@ def test_stdio_uses_same_catalog_and_exposes_only_read_tools(tmp_path):
     command, *args = _command("agentviz.research_resume_server", "mcp")
     env = {"PYTHONPATH": os.environ["PYTHONPATH"]} if "PYTHONPATH" in os.environ else None
     params = mcp.StdioServerParameters(command=command, args=args, cwd=tmp_path, env=env)
-    expected_resume = json.loads(_cli(tmp_path, "resume", "DEMO-1", "--edition", "2").stdout)
+    expected_summary = json.loads(_cli(tmp_path, "summary", "DEMO-1", "--edition", "2").stdout)
     expected_evidence = json.loads(_cli(tmp_path, "evidence", "DEMO-1", "relation", "--edition", "2").stdout)
 
     async def compare():
@@ -84,13 +84,13 @@ def test_stdio_uses_same_catalog_and_exposes_only_read_tools(tmp_path):
             async with mcp.ClientSession(read_stream, write_stream) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                assert {tool.name for tool in tools.tools} == {"research_resume", "research_evidence"}
+                assert {tool.name for tool in tools.tools} == {"research_summary", "research_evidence"}
                 assert all(tool.annotations.readOnlyHint and not tool.annotations.openWorldHint for tool in tools.tools)
                 request = {"issue": "DEMO-1", "edition": 2}
-                summary = await client.call_tool("research_resume", request)
+                summary = await client.call_tool("research_summary", request)
                 detail = await client.call_tool("research_evidence", {**request, "key": "relation"})
                 assert not summary.isError and not detail.isError
-                assert summary.structuredContent == expected_resume
+                assert summary.structuredContent == expected_summary
                 assert detail.structuredContent == expected_evidence
                 assert detail.structuredContent["relationship"]["from"] == "repeatability"
 
@@ -119,7 +119,7 @@ def test_loopback_dashboard_discovers_catalog_and_returns_same_summary(tmp_path)
                 status, content = get(asset)
                 assert status == 200 and content
             url = "/api/resume?" + urlencode({"issue": "DEMO-1", "edition": 2})
-            assert json.loads(get(url)[1]) == json.loads(_cli(tmp_path, "resume", "DEMO-1", "--edition", "2").stdout)
+            assert json.loads(get(url)[1]) == json.loads(_cli(tmp_path, "summary", "DEMO-1", "--edition", "2").stdout)
             assert get(url, headers={"Host": "example.invalid"})[0] == 403
             assert get(url, headers={"Origin": "http://example.invalid"})[0] == 403
             assert get(url, method="POST")[0] == 405

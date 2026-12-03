@@ -8,9 +8,9 @@
 
 ```sh
 python -m pip install .
-agentviz-research-resume --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources resume DEMO-1
-agentviz-research-resume --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources evidence DEMO-1 relation --edition 2
-agentviz-research-resume-server --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources http
+agentviz-research --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources summary DEMO-1
+agentviz-research --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources evidence DEMO-1 relation --edition 2
+agentviz-research-server --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources http
 ```
 
 画面は最後のコマンドが表示するループバックURLで開きます。カタログから課題を選び、最新版または版を明示して参照します。画面の「固定リンク」は表示中の版を指します。CLI・画面・MCPは同じ照合処理を使います。
@@ -18,19 +18,19 @@ agentviz-research-resume-server --catalog examples/research_resume/catalog.json 
 ## MCPクライアントにつなぐ
 
 ```sh
-python -m pip install '.[research-resume]'
+python -m pip install '.[research]'
 ```
 
 クライアントの stdio サーバー設定に、カタログと資料の絶対パスを指定します。
 
 ```json
 {
-  "command": "agentviz-research-resume-server",
+  "command": "agentviz-research-server",
   "args": ["--catalog", "/path/to/catalog.json", "--fixed-dir", "/path/to/resources", "mcp"]
 }
 ```
 
-- `research_resume(issue, edition?)` は固定版の要約、判断条件と参照キーを返します。版を省略した場合はカタログ内の最大版を使います。
+- `research_summary(issue, edition?)` は固定版の要約、判断条件と参照キーを返します。版を省略した場合はカタログ内の最大版を使います。
 - `research_evidence(issue, key, edition)` は、要約が返した版とキーから固定資料の該当箇所を読みます。`version_verification` は、資料本体が版を確認できる場合の `matched` と、資料IDとハッシュまでの `immutable_id_digest_only` を区別します。
 
 この stdio サーバーは登録済みの資料だけを読む信頼済みローカルクライアント向けです。既存のパネルMCPからは独立しています。候補表示は `execution_authorized: false` を返します。
@@ -50,8 +50,8 @@ python -m pip install '.[research-resume]'
 ## 関係履歴を書き出す
 
 ```sh
-agentviz-research-resume --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources export-history DEMO-1 ./resume-preview
-agentviz-research-resume --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources verify-history DEMO-1 ./resume-preview
+agentviz-research --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources export-history DEMO-1 ./resume-preview
+agentviz-research --catalog examples/research_resume/catalog.json --fixed-dir examples/research_resume/resources verify-history DEMO-1 ./resume-preview
 ```
 
 書き出し先は既存Vaultの外側にある新規ディレクトリです。Markdown、Canvas、Discourseの比較用JSONに、元の版・参照・関係を残します。Canvasは元の端点順を保持します。Discourseも既定では元の端点順を保持し、カタログで `claim_to_evidence` と明示した関係だけを根拠→主張に反転します。再照合で、出力ファイルの改変や取り違えを検出できます。Discourseへのインポートや同期は利用者が別途検討する操作です。

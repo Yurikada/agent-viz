@@ -199,10 +199,10 @@ def read_settings(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="agentviz-research", description=__doc__)
     add_reader_options(parser)
     ops = parser.add_subparsers(dest="operation", required=True)
-    first = ops.add_parser("resume")
+    first = ops.add_parser("summary")
     second = ops.add_parser("evidence")
     for operation in (first, second):
         operation.add_argument("issue")
@@ -226,12 +226,12 @@ def main(argv=None):
             result = operation(catalog, args.issue, read_resource, args.directory)
             print(canonical(result))
             return 0
-        if args.operation == "resume":
+        if args.operation == "summary":
             result = resume_view(catalog, args.issue, read_resource, edition=args.edition)
         else:
             result = core.evidence(catalog, args.issue, args.key, read_resource, edition=args.edition)
     except (KeyError, OSError, sqlite3.Error, ValueError) as exc:
-        parser.exit(2, f"research-resume: {exc}\n")
+        parser.exit(2, f"agentviz-research: {exc}\n")
     print(canonical(result))
     return 0 if result.get("status") == "ok" else 2
 

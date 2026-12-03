@@ -12,11 +12,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 panel = ["gradio[mcp]>=5"]
-research-resume = ["mcp>=1.29,<2"]
+research = ["mcp>=1.29,<2"]
 
 [project.scripts]
-agentviz-research-resume = "agentviz.research_resume_io:main"
-agentviz-research-resume-server = "agentviz.research_resume_server:main"
+agentviz-research = "agentviz.research_resume_io:main"
+agentviz-research-server = "agentviz.research_resume_server:main"
 
 [build-system]
 requires = ["setuptools>=68"]

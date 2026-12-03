@@ -102,7 +102,7 @@ def make_mcp(catalog, reader):
     from mcp.server.fastmcp import FastMCP
     from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-    mcp = FastMCP("agentviz-research-resume")
+    mcp = FastMCP("agentviz-research")
     read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
     def response(body):
@@ -111,20 +111,20 @@ def make_mcp(catalog, reader):
         )
 
     @mcp.tool(annotations=read_only)
-    def research_resume(issue: str, edition: int | None = None) -> CallToolResult:
+    def research_summary(issue: str, edition: int | None = None) -> CallToolResult:
         """Get short research restart context, frozen source pins and unresolved questions."""
         return response(resume_view(catalog, issue, reader, edition=edition))
 
     @mcp.tool(annotations=read_only)
     def research_evidence(issue: str, key: str, edition: int | None = None) -> CallToolResult:
-        """Read an evidence pointer listed by research_resume, with its exact edition and relation."""
+        """Read an evidence pointer listed by research_summary, with its exact edition and relation."""
         return response(core.evidence(catalog, issue, key, reader, edition=edition))
 
     return mcp
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="agentviz-research-server", description=__doc__)
     add_reader_options(parser)
     mode = parser.add_subparsers(dest="mode", required=True)
     web = mode.add_parser("http")
@@ -141,7 +141,7 @@ def main(argv=None):
         except ModuleNotFoundError as exc:
             if exc.name != "mcp":
                 raise
-            parser.error("install AgentViz with the research-resume extra to use MCP")
+            parser.error("install AgentViz with the research extra to use MCP")
         server.run(transport="stdio")
     else:
         with make_server(catalog, reader, args.port) as server:
